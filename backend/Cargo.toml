@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/smtpilot-domain",
+    "crates/smtpilot-application",
+    "crates/smtpilot-infrastructure",
+    "crates/smtpilot-api",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+tower-http = { version = "0.5", features = ["cors", "trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "1"
+async-trait = "0.1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+mail-builder = "0.3"
+mail-parser = "0.9"
+rsa = "0.9"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "macros", "migrate"] }

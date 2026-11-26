@@ -1,0 +1,138 @@
+# 📊 ساختار داده‌ها و روابط جداول `smtpilot`
+
+> دیتابیس اصلی: `smtpilot` (PostgreSQL 16)  
+> تمام کلیدهای اصلی و خارجی از نوع `UUID` هستند و تمام جداول از حذف نرم (`deleted_at`) پشتیبانی می‌کنند.
+
+---
+
+### 🔗 روابط و قوانین تداخل حذف (`409 Conflict` Dependency Guard)
+
+بر اساس قانون سخت‌گیرانه **DELETE Dependency Conflict Check**، هیچ رکوردی در صورت داشتن وابستگی فعال (`deleted_at IS NULL`) قابل حذف نیست و اندپوینت `DELETE` باید `HTTP 409 Conflict` با لیست `data.dependentTables` برگرداند:
+
+| جدول والد | جداول وابسته بررسی‌شده هنگام `DELETE` |
+| :--- | :--- |
+| `tenants` | `sending_domains`, `api_keys`, `email_messages`, `suppressions`, `webhook_endpoints` |
+| `ip_pools` | `sending_ips`, `sending_domains` |
+| `sending_domains` | `email_messages` |
+| `sending_ips` | `email_messages` |
+
+---
+
+### 📋 تایپ داده‌های جداول
+
+#### 1. `tenants`
+| ستون | نوع داده |
+| :--- | :--- |
+| `id` | `uuid, pk, index` |
+| `name` | `varchar(150)` |
+| `slug` | `varchar(100), unique` |
+| `status` | `varchar(30)` |
+| `daily_quota` | `int` |
+| `monthly_quota` | `int` |
+| `sent_today` | `int` |
+| `sent_this_month` | `int` |
+| `created_at`, `updated_at` | `timestamptz` |
+| `deleted_at` | `timestamptz, nullable` |
+
+#### 2. `api_keys`
+| ستون | نوع داده |
+| :--- | :--- |
+| `id` | `uuid, pk` |
+| `tenant_id` | `uuid, fk -> tenants(id)` |
+| `name` | `varchar(150)` |
+| `key_prefix` | `varchar(24)` |
+| `key_hash` | `varchar(128), unique` |
+| `scopes` | `text[]` |
+| `last_used_at` | `timestamptz, nullable` |
+| `created_at`, `updated_at` | `timestamptz` |
+| `deleted_at` | `timestamptz, nullable` |
+
+#### 3. `ip_pools`
+| ستون | نوع داده |
+| :--- | :--- |
+| `id` | `uuid, pk` |
+| `name` | `varchar(150), unique` |
+| `stream_type` | `varchar(40)` |
+| `description` | `text, nullable` |
+| `created_at`, `updated_at` | `timestamptz` |
+| `deleted_at` | `timestamptz, nullable` |
+
+#### 4. `sending_ips`
+| ستون | نوع داده |
+| :--- | :--- |
+| `id` | `uuid, pk` |
+| `ip_pool_id` | `uuid, fk -> ip_pools(id)` |
+| `ip_address` | `varchar(45), unique` |
+| `ehlo_hostname` | `varchar(255)` |
+| `ptr_record` | `varchar(255), nullable` |
+| `fcrdns_valid` | `bool` |
+| `warmup_stage` | `int` |
+| `daily_limit` | `int` |
+| `sent_today` | `int` |
+| `status` | `varchar(30)` |
+| `blacklist_hits` | `text[]` |
+| `reputation_score` | `int` |
+| `last_checked_at` | `timestamptz, nullable` |
+| `created_at`, `updated_at` | `timestamptz` |
+| `deleted_at` | `timestamptz, nullable` |
+
+#### 5. `sending_domains`
+| ستون | نوع داده |
+| :--- | :--- |
+| `id` | `uuid, pk` |
+| `tenant_id` | `uuid, fk -> tenants(id)` |
+| `ip_pool_id` | `uuid, nullable, fk -> ip_pools(id)` |
+| `domain` | `varchar(255)` |
+| `dkim_selector` | `varchar(64)` |
+| `dkim_public_key` | `text` |
+| `dkim_private_key` | `text` |
+| `spf_verified`, `dkim_verified`, `dmarc_verified` | `bool` |
+| `status` | `varchar(30)` |
+| `created_at`, `updated_at` | `timestamptz` |
+| `deleted_at` | `timestamptz, nullable` |
+
+#### 6. `email_messages`
+| ستون | نوع داده |
+| :--- | :--- |
+| `id` | `uuid, pk` |
+| `tenant_id` | `uuid, fk -> tenants(id)` |
+| `sending_domain_id` | `uuid, fk -> sending_domains(id)` |
+| `sending_ip_id` | `uuid, nullable, fk -> sending_ips(id)` |
+| `from_email`, `to_email` | `varchar(255)` |
+| `subject` | `varchar(500)` |
+| `stream_type`, `status` | `varchar(40)` |
+| `message_id_header` | `varchar(255)` |
+| `dkim_signed`, `has_text_fallback`, `has_unsubscribe_header` | `bool` |
+| `smtp_response` | `text, nullable` |
+| `created_at`, `updated_at` | `timestamptz` |
+| `deleted_at` | `timestamptz, nullable` |
+
+#### 7. `suppressions`, `webhook_endpoints`, `inbound_events`
+- **`suppressions`**: `id (uuid)`, `tenant_id (uuid, fk -> tenants)`, `email (varchar(255))`, `reason (varchar(40))`, `detail (text, nullable)`, `created_at`, `updated_at`, `deleted_at`.
+- **`webhook_endpoints`**: `id (uuid)`, `tenant_id (uuid, fk -> tenants)`, `url (text)`, `events (text[])`, `secret (varchar(128))`, `is_active (bool)`, `created_at`, `updated_at`, `deleted_at`.
+- **`inbound_events`**: `id (uuid)`, `tenant_id (uuid, nullable, fk -> tenants)`, `event_type (varchar(40))`, `sender_email (varchar(255))`, `recipient_email (varchar(255))`, `diagnostic_code (text, nullable)`, `raw_summary (text, nullable)`, `created_at`, `updated_at`, `deleted_at`.
+
+---
+
+### 🛡️ ایندکس‌ها، یکتایی جزئی و محدودیت‌های `CHECK` (`20261126000001`)
+
+1. **ایندکس‌های یکتای جزئی (`WHERE deleted_at IS NULL`):**
+   - `uq_tenants_slug_active` روی `tenants(slug)`
+   - `uq_ip_pools_name_active` روی `ip_pools(name)`
+   - `uq_sending_ips_ip_address_active` روی `sending_ips(ip_address)`
+   - `uq_sending_domains_tenant_domain_active` روی `sending_domains(tenant_id, domain)`
+   - `uq_suppressions_tenant_email_active` روی `suppressions(tenant_id, email)`
+   - (`api_keys.key_hash` یکتای کامل باقی مانده است.)
+
+2. **ایندکس‌های جست‌وجو (`WHERE deleted_at IS NULL`):**
+   - `idx_api_keys_tenant_id`, `idx_sending_ips_ip_pool_id`, `idx_sending_domains_tenant_id`, `idx_sending_domains_ip_pool_id`, `idx_email_messages_tenant_id_created_at`, `idx_email_messages_sending_domain_id`, `idx_email_messages_sending_ip_id`, `idx_webhook_endpoints_tenant_id`, `idx_inbound_events_tenant_id_created_at`.
+
+3. **محدودیت‌های `CHECK` و نگاشت Enum به `snake_case`:**
+   - `tenants`: `status IN ('active','suspended')`، سهمیه‌ها و شمارنده‌ها `>= 0`، فرمت `slug ~ '^[a-z0-9-]+$'`
+   - `ip_pools`: `stream_type IN ('transactional','marketing')`
+   - `sending_ips`: `status IN ('active','warming_up','paused','blacklisted')`، `warmup_stage BETWEEN 1 AND 255`، `daily_limit >= 0`، `sent_today >= 0`، `reputation_score BETWEEN 0 AND 100`
+   - `sending_domains`: `status IN ('pending','verified','failed')`، `domain = lower(domain)`
+   - `email_messages`: `stream_type IN ('transactional','marketing')`، `status IN ('queued','delivered','dry_run','bounced','suppressed','failed')`
+   - `suppressions`: `reason IN ('hard_bounce','spam_complaint','unsubscribe','manual')`، `email = lower(email)`
+   - `inbound_events`: `event_type IN ('hard_bounce','soft_bounce','spam_complaint','inbound_reply')`
+   - `webhook_endpoints`: `url ~ '^https?://'`

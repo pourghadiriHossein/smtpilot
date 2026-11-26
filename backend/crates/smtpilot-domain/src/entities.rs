@@ -1,0 +1,212 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TenantStatus {
+    Active,
+    Suspended,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tenant {
+    pub id: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub status: TenantStatus,
+    pub daily_quota: u32,
+    pub monthly_quota: u32,
+    pub sent_today: u32,
+    pub sent_this_month: u32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKey {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub name: String,
+    pub key_prefix: String,
+    #[serde(skip_serializing)]
+    pub key_hash: String,
+    pub scopes: Vec<String>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum StreamType {
+    Transactional,
+    Marketing,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IpPool {
+    pub id: Uuid,
+    pub name: String,
+    pub stream_type: StreamType,
+    pub description: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum IpStatus {
+    Active,
+    WarmingUp,
+    Paused,
+    Blacklisted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendingIp {
+    pub id: Uuid,
+    pub ip_pool_id: Uuid,
+    pub ip_address: String,
+    pub ehlo_hostname: String,
+    pub ptr_record: Option<String>,
+    pub fcrdns_valid: bool,
+    pub warmup_stage: u8,
+    pub daily_limit: u32,
+    pub sent_today: u32,
+    pub status: IpStatus,
+    pub blacklist_hits: Vec<String>,
+    pub reputation_score: u8,
+    pub last_checked_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DomainStatus {
+    Pending,
+    Verified,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendingDomain {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub ip_pool_id: Option<Uuid>,
+    pub domain: String,
+    pub dkim_selector: String,
+    pub dkim_public_key: String,
+    #[serde(skip_serializing)]
+    pub dkim_private_key: String,
+    pub spf_verified: bool,
+    pub dkim_verified: bool,
+    pub dmarc_verified: bool,
+    pub status: DomainStatus,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DeliveryStatus {
+    Queued,
+    Delivered,
+    DryRun,
+    Bounced,
+    Suppressed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmailMessage {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub sending_domain_id: Uuid,
+    pub sending_ip_id: Option<Uuid>,
+    pub from_email: String,
+    pub to_email: String,
+    pub subject: String,
+    pub stream_type: StreamType,
+    pub status: DeliveryStatus,
+    pub message_id_header: String,
+    pub dkim_signed: bool,
+    pub has_text_fallback: bool,
+    pub has_unsubscribe_header: bool,
+    pub smtp_response: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SuppressionReason {
+    HardBounce,
+    SpamComplaint,
+    Unsubscribe,
+    Manual,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suppression {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub email: String,
+    pub reason: SuppressionReason,
+    pub detail: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebhookEndpoint {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub url: String,
+    pub events: Vec<String>,
+    pub secret: String,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum InboundEventType {
+    HardBounce,
+    SoftBounce,
+    SpamComplaint,
+    InboundReply,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboundEvent {
+    pub id: Uuid,
+    pub tenant_id: Option<Uuid>,
+    pub event_type: InboundEventType,
+    pub sender_email: String,
+    pub recipient_email: String,
+    pub diagnostic_code: Option<String>,
+    pub raw_summary: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}

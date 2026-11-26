@@ -1,0 +1,23 @@
+[package]
+name = "smtpilot-api"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smtpilot-application = { path = "../smtpilot-application" }
+smtpilot-domain = { path = "../smtpilot-domain" }
+smtpilot-infrastructure = { path = "../smtpilot-infrastructure" }
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+sqlx.workspace = true
+tower = "0.5"

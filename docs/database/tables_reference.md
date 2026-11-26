@@ -1,0 +1,177 @@
+# 🗄️ مرجع جداول دیتابیس `smtpilot`
+
+> تمام جداول و ستون‌های PostgreSQL در فایل‌های مهاجرت `backend/migrations/20261125000001_CreateInitialSchema.sql` و `backend/migrations/20261126000001_AddIndexesAndCheckConstraints.sql` به صورت استاندارد **`snake_case`** تعریف شده‌اند. مقادیر Enumها در دیتابیس به صورت `snake_case` (مثل `warming_up`، `dry_run`، `hard_bounce`) ذخیره می‌شوند.
+
+---
+
+### 🗄️ جدول: `tenants`
+**هدف:** نگهداری مستاجران (سازمان‌ها یا سرویس‌های استفاده‌کننده از پلتفرم در مدل Multi-Tenant SaaS) به همراه سهمیه ارسال روزانه و ماهانه.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `name` | نام نمایشی مستاجر |
+| `slug` | نامک یکتا با فرمت `kebab-case` |
+| `status` | وضعیت مستاجر (`active`, `suspended`) |
+| `daily_quota` | سقف مجاز ارسال ایمیل در روز |
+| `monthly_quota` | سقف مجاز ارسال ایمیل در ماه |
+| `sent_today` | تعداد ایمیل‌های ارسال‌شده در روز جاری |
+| `sent_this_month` | تعداد ایمیل‌های ارسال‌شده در ماه جاری |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `api_keys`
+**هدف:** نگهداری کلیدهای دسترسی API برای هر مستاجر (ذخیره‌سازی امن به صورت هش SHA-256).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `tenant_id` | کلید خارجی به جدول `tenants` |
+| `name` | نام دلخواه کلید |
+| `key_prefix` | پیشوند قابل نمایش کلید (مثلاً `sk_live_...`) |
+| `key_hash` | هش SHA-256 کلید (هرگز در API برگردانده نمی‌شود) |
+| `scopes` | آرایه دسترسی‌ها (مثلاً `emails:send`) |
+| `last_used_at` | آخرین زمان استفاده از کلید |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم |
+
+---
+
+### 🗄️ جدول: `ip_pools`
+**هدف:** دسته‌بندی IPهای ارسال برای جداسازی ترافیک `transactional` (مثل OTP) و `marketing` (خبرنامه) جهت محافظت از اعتبار IPها.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `name` | نام یکتای استخر IP |
+| `stream_type` | نوع جریان ترافیک (`transactional`, `marketing`) |
+| `description` | توضیحات اختیاری استخر |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم |
+
+---
+
+### 🗄️ جدول: `sending_ips`
+**هدف:** نگهداری آدرس‌های IP اختصاصی ارسال، وضعیت `PTR/FCrDNS`، مرحله Warm-up، سقف روزانه، امتیاز اعتبار و نتایج اسکن بلک‌لیست.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `ip_pool_id` | کلید خارجی به جدول `ip_pools` |
+| `ip_address` | آدرس IPv4/IPv6 یکتا |
+| `ehlo_hostname` | نام هاست `EHLO/HELO` اختصاصی برای این IP |
+| `ptr_record` | رکورد rDNS کشف‌شده در استعلام زنده |
+| `fcrdns_valid` | آیا PTR با رکورد `A` و `ehlo_hostname` منطبق است؟ |
+| `warmup_stage` | مرحله فعلی Warm-up |
+| `daily_limit` | سقف ارسال روزانه بر اساس مرحله Warm-up |
+| `sent_today` | تعداد ارسال امروز از این IP |
+| `status` | وضعیت (`active`, `warmingUp`, `paused`, `blacklisted`) |
+| `blacklist_hits` | لیست بلک‌لیست‌هایی که این IP در آن لیست شده |
+| `reputation_score` | امتیاز اعتبار (۰ تا ۱۰۰) |
+| `last_checked_at` | زمان آخرین اسکن زنده DNSBL |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم |
+
+---
+
+### 🗄️ جدول: `sending_domains`
+**هدف:** مدیریت دامنه‌های ارسال متعلق به هر مستاجر، کلیدهای 2048-bit RSA DKIM و وضعیت تایید رکوردهای `SPF`, `DKIM`, `DMARC`.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `tenant_id` | کلید خارجی به جدول `tenants` |
+| `ip_pool_id` | کلید خارجی اختیاری به جدول `ip_pools` |
+| `domain` | نام دامنه (مثلاً `mail.icot.ir`) |
+| `dkim_selector` | سلکتور DKIM (پیش‌فرض `smtpilot`) |
+| `dkim_public_key` | مقدار رکورد TXT کلید عمومی DKIM برای ثبت در DNS |
+| `dkim_private_key` | کلید خصوصی PEM (هرگز در API افشا نمی‌شود) |
+| `spf_verified` | وضعیت تایید رکورد SPF |
+| `dkim_verified` | وضعیت تایید رکورد DKIM |
+| `dmarc_verified` | وضعیت تایید رکورد DMARC |
+| `status` | وضعیت دامنه (`pending`, `verified`, `failed`) |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم |
+
+---
+
+### 🗄️ جدول: `email_messages`
+**هدف:** ثبت لاگ کامل تمام ایمیل‌های ارسالی، IP استفاده‌شده، وضعیت امضای DKIM، تولید خودکار `text/plain`، هدر RFC 8058 و پاسخ SMTP مقصد.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `tenant_id` | کلید خارجی به جدول `tenants` |
+| `sending_domain_id` | کلید خارجی به جدول `sending_domains` |
+| `sending_ip_id` | کلید خارجی اختیاری به جدول `sending_ips` |
+| `from_email` | آدرس فرستنده |
+| `to_email` | آدرس گیرنده |
+| `subject` | موضوع ایمیل |
+| `stream_type` | نوع جریان (`transactional`, `marketing`) |
+| `status` | وضعیت (`queued`, `delivered`, `dryRun`, `bounced`, `suppressed`, `failed`) |
+| `message_id_header` | هدر یکتای `Message-ID` |
+| `dkim_signed` | آیا پیام با DKIM امضا شده است؟ |
+| `has_text_fallback` | آیا نسخه `text/plain` در MIME وجود دارد؟ |
+| `has_unsubscribe_header` | آیا هدرهای RFC 8058 One-Click Unsubscribe درج شده‌اند؟ |
+| `smtp_response` | پاسخ سرور مقصد یا توضیح حالت Dry-Run / Suppression |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم |
+
+---
+
+### 🗄️ جدول: `suppressions`
+**هدف:** لیست توقف گیرندگان (Hard Bounce، شکایت اسپم، لغو اشتراک یا مسدودسازی دستی) برای جلوگیری از ارسال مجدد و حفظ اعتبار IP.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `tenant_id` | کلید خارجی به جدول `tenants` |
+| `email` | ایمیل مسدودشده (به صورت lowercase) |
+| `reason` | دلیل (`hardBounce`, `spamComplaint`, `unsubscribe`, `manual`) |
+| `detail` | کد خطای تشخیصی یا توضیح بیشتر |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم |
+
+---
+
+### 🗄️ جدول: `webhook_endpoints`
+**هدف:** ثبت آدرس‌های Webhook هر مستاجر برای اطلاع‌رسانی لحظه‌ای رویدادهای تحویل، Bounce و شکایت اسپم.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `tenant_id` | کلید خارجی به جدول `tenants` |
+| `url` | آدرس HTTP/HTTPS مقصد وب‌هوک |
+| `events` | آرایه رویدادهای مشترک‌شده |
+| `secret` | کلید امضای HMAC وب‌هوک (`whsec_...`) |
+| `is_active` | وضعیت فعال بودن وب‌هوک |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم |
+
+---
+
+### 🗄️ جدول: `inbound_events`
+**هدف:** ثبت رویدادهای ورودی (گزارش‌های DSN Bounce، شکایت‌های ARF/FBL و پاسخ‌های ورودی) جهت تحلیل و بروزرسانی خودکار `suppressions`.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `tenant_id` | کلید خارجی اختیاری به جدول `tenants` |
+| `event_type` | نوع رویداد (`hardBounce`, `softBounce`, `spamComplaint`, `inboundReply`) |
+| `sender_email` | فرستنده گزارش (مثلاً `mailer-daemon@...`) |
+| `recipient_email` | آدرس گیرنده آسیب‌دیده |
+| `diagnostic_code` | کد خطای SMTP استخراج‌شده از بدنه پیام |
+| `raw_summary` | خلاصه موضوع پیام ورودی |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم |

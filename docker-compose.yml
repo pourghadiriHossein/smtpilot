@@ -1,0 +1,53 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: smtpilot-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-smtpilot}
+      POSTGRES_USER: ${POSTGRES_USER:-smtpilot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smtpilot_secret_password}
+    volumes:
+      - smtpilot_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-smtpilot}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: smtpilot-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: 8080
+      DATABASE_URL: ${DATABASE_URL:-postgres://smtpilot:smtpilot_secret_password@postgres:5432/smtpilot}
+      DATABASE_MAX_CONNECTIONS: ${DATABASE_MAX_CONNECTIONS:-10}
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+      DELIVERY_MODE: ${DELIVERY_MODE:-dry_run}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@smtpilot.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@123456}
+      WATCHDOG_INTERVAL_SECS: ${WATCHDOG_INTERVAL_SECS:-3600}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:8080"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: smtpilot-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-8088}:80"
+
+volumes:
+  smtpilot_pg_data:

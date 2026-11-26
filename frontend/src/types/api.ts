@@ -1,0 +1,149 @@
+export interface ApiResponse<T> {
+  success: boolean;
+  code: number;
+  message: string;
+  data: T;
+}
+
+export interface PaginationMeta {
+  total: number;
+  perPage: number;
+  currentPage: number;
+  lastPage: number;
+  from: number;
+  to: number;
+}
+
+export interface DashboardStats {
+  totalTenants: number;
+  activeIps: number;
+  pausedOrBlacklistedIps: number;
+  verifiedDomains: number;
+  totalSentMessages: number;
+  deliveredMessages: number;
+  suppressedRecipients: number;
+  inboundBouncesCount: number;
+  averageIpReputation: number;
+}
+
+export interface Tenant {
+  id: string;
+  name: string;
+  slug: string;
+  status: "active" | "suspended";
+  dailyQuota: number;
+  monthlyQuota: number;
+  sentToday: number;
+  sentThisMonth: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiKey {
+  id: string;
+  tenantId: string;
+  name: string;
+  keyPrefix: string;
+  scopes: string[];
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+export interface IpPool {
+  id: string;
+  name: string;
+  streamType: "transactional" | "marketing";
+  description: string | null;
+}
+
+export interface SendingIp {
+  id: string;
+  ipPoolId: string;
+  ipAddress: string;
+  ehloHostname: string;
+  ptrRecord: string | null;
+  fcrdnsValid: boolean;
+  warmupStage: number;
+  dailyLimit: number;
+  sentToday: number;
+  status: "active" | "warmingUp" | "paused" | "blacklisted";
+  blacklistHits: string[];
+  reputationScore: number;
+  lastCheckedAt: string | null;
+}
+
+export interface IpReputationReport {
+  ipAddress: string;
+  ptrRecord: string | null;
+  fcrdnsValid: boolean;
+  blacklistHits: string[];
+  reputationScore: number;
+  checkedListsCount: number;
+}
+
+export interface SendingDomain {
+  id: string;
+  tenantId: string;
+  ipPoolId: string | null;
+  domain: string;
+  dkimSelector: string;
+  dkimPublicKey: string;
+  spfVerified: boolean;
+  dkimVerified: boolean;
+  dmarcVerified: boolean;
+  status: "pending" | "verified" | "failed";
+}
+
+export interface EmailMessage {
+  id: string;
+  tenantId: string;
+  sendingDomainId: string;
+  sendingIpId: string | null;
+  fromEmail: string;
+  toEmail: string;
+  subject: string;
+  streamType: "transactional" | "marketing";
+  status: "queued" | "delivered" | "dryRun" | "bounced" | "suppressed" | "failed";
+  messageIdHeader: string;
+  dkimSigned: boolean;
+  hasTextFallback: boolean;
+  hasUnsubscribeHeader: boolean;
+  smtpResponse: string | null;
+  createdAt: string;
+}
+
+export interface MimePreview {
+  rawRfc822: string;
+  hasTextFallback: boolean;
+  hasUnsubscribeHeader: boolean;
+  dkimSigned: boolean;
+}
+
+export interface Suppression {
+  id: string;
+  tenantId: string;
+  email: string;
+  reason: "hardBounce" | "spamComplaint" | "unsubscribe" | "manual";
+  detail: string | null;
+  createdAt: string;
+}
+
+export interface WebhookEndpoint {
+  id: string;
+  tenantId: string;
+  url: string;
+  events: string[];
+  secret: string;
+  isActive: boolean;
+}
+
+export interface InboundEvent {
+  id: string;
+  tenantId: string | null;
+  eventType: "hardBounce" | "softBounce" | "spamComplaint" | "inboundReply";
+  senderEmail: string;
+  recipientEmail: string;
+  diagnosticCode: string | null;
+  rawSummary: string | null;
+  createdAt: string;
+}

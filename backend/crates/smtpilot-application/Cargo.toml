@@ -1,0 +1,11 @@
+[package]
+name = "smtpilot-application"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+sha2.workspace = true
+smtpilot-domain = { path = "../smtpilot-domain" }
+uuid.workspace = true

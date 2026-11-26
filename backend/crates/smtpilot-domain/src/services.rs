@@ -1,0 +1,109 @@
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+use crate::entities::InboundEventType;
+use crate::error::AppError;
+
+#[derive(Debug, Clone)]
+pub struct MimeComposeInput {
+    pub from_name: Option<String>,
+    pub from_email: String,
+    pub to_email: String,
+    pub subject: String,
+    pub html_body: Option<String>,
+    pub text_body: Option<String>,
+    pub unsubscribe_url: Option<String>,
+    pub message_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComposedMimeOutput {
+    pub raw_rfc822: String,
+    pub has_text_fallback: bool,
+    pub has_unsubscribe_header: bool,
+}
+
+pub trait MimeComposer: Send + Sync {
+    fn compose(&self, input: &MimeComposeInput) -> Result<ComposedMimeOutput, AppError>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DkimKeyPair {
+    pub public_key_dns_txt: String,
+    pub private_key_pem: String,
+}
+
+pub trait DkimSigner: Send + Sync {
+    fn generate_key_pair(&self) -> Result<DkimKeyPair, AppError>;
+    fn sign_message(
+        &self,
+        raw_message: &str,
+        domain: &str,
+        selector: &str,
+        private_key_pem: &str,
+    ) -> Result<String, AppError>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IpReputationReport {
+    pub ip_address: String,
+    pub ptr_record: Option<String>,
+    pub fcrdns_valid: bool,
+    pub blacklist_hits: Vec<String>,
+    pub reputation_score: u8,
+    pub checked_lists_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DomainDnsReport {
+    pub domain: String,
+    pub spf_verified: bool,
+    pub dkim_verified: bool,
+    pub dmarc_verified: bool,
+    pub mx_records: Vec<String>,
+}
+
+#[async_trait]
+pub trait DnsInspector: Send + Sync {
+    async fn inspect_ip(&self, ip_address: &str, ehlo_hostname: &str) -> IpReputationReport;
+    async fn inspect_domain(&self, domain: &str, dkim_selector: &str) -> DomainDnsReport;
+}
+
+#[derive(Debug, Clone)]
+pub struct DispatchPayload {
+    pub source_ip: String,
+    pub ehlo_hostname: String,
+    pub from_email: String,
+    pub to_email: String,
+    pub signed_rfc822: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DispatchResult {
+    pub delivered: bool,
+    pub dry_run: bool,
+    pub smtp_response: String,
+}
+
+#[async_trait]
+pub trait MailTransport: Send + Sync {
+    async fn send(&self, payload: DispatchPayload) -> Result<DispatchResult, AppError>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParsedInboundReport {
+    pub event_type: InboundEventType,
+    pub sender_email: String,
+    pub recipient_email: String,
+    pub diagnostic_code: Option<String>,
+    pub summary: String,
+}
+
+pub trait BounceParser: Send + Sync {
+    fn parse_raw_email(&self, raw_email: &[u8]) -> Result<ParsedInboundReport, AppError>;
+}

@@ -1,0 +1,18 @@
+# Rust
+/backend/target/
+**/*.rs.bk
+
+# Node / Frontend
+/frontend/node_modules/
+/frontend/dist/
+.vite/
+
+# Environment & Secrets
+.env
+*.pem
+*.key
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/

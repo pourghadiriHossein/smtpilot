@@ -1,0 +1,5 @@
+# App-Only Override: Binds frontend strictly to 127.0.0.1 so an existing host Nginx can reverse-proxy it.
+services:
+  frontend:
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:-8088}:80"
