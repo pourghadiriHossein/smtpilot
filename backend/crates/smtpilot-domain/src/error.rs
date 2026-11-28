@@ -16,9 +16,6 @@ pub enum AppError {
     #[error("One or more validation errors occurred.")]
     Validation(BTreeMap<String, Vec<String>>),
 
-    #[error("Cannot delete this record because it is referenced by active records in dependent tables.")]
-    DependencyConflict { dependent_tables: Vec<String> },
-
     #[error("Quota exceeded: {0}")]
     QuotaExceeded(String),
 

@@ -1,7 +1,9 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::entities::InboundEventType;
+use uuid::Uuid;
+
+use crate::entities::{AuthenticatedSubject, InboundEventType};
 use crate::error::AppError;
 
 #[derive(Debug, Clone)]
@@ -106,4 +108,31 @@ pub struct ParsedInboundReport {
 
 pub trait BounceParser: Send + Sync {
     fn parse_raw_email(&self, raw_email: &[u8]) -> Result<ParsedInboundReport, AppError>;
+}
+
+#[async_trait]
+pub trait TokenAuthenticator: Send + Sync {
+    async fn authenticate(
+        &self,
+        authorization_header: Option<&str>,
+    ) -> Result<AuthenticatedSubject, AppError>;
+}
+
+#[async_trait]
+pub trait PermissionAuthorizer: Send + Sync {
+    async fn authorize(
+        &self,
+        subject: &AuthenticatedSubject,
+        required_permissions: &[String],
+    ) -> Result<(), AppError>;
+}
+
+pub trait PasswordHasher: Send + Sync {
+    fn hash_password(&self, plain: &str) -> Result<String, AppError>;
+    fn verify_password(&self, plain: &str, hash: &str) -> Result<bool, AppError>;
+}
+
+pub trait TokenService: Send + Sync {
+    fn issue_token(&self, user_id: Uuid) -> Result<String, AppError>;
+    fn verify_token(&self, token: &str) -> Result<Uuid, AppError>;
 }

@@ -5,40 +5,19 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    apply_required, validate_not_null_when_specified, ApiKey, ApiKeyRepository, AppError,
-    EmailMessageRepository, SendingDomainRepository, SuppressionRepository, Tenant,
-    TenantRepository, TenantStatus, TrashFilter, WebhookEndpointRepository,
+    apply_required, validate_not_null_when_specified, ApiKey, ApiKeyRepository, AppError, Tenant,
+    TenantRepository, TenantStatus, TrashFilter,
 };
 
 use crate::dtos::{CreateApiKeyDto, CreateTenantDto, CreatedApiKeyResponse, UpdateTenantDto};
-use crate::guards::DeletionDependencyGuard;
 
 pub struct TenantService {
     tenants: Arc<dyn TenantRepository>,
-    domains: Arc<dyn SendingDomainRepository>,
-    api_keys: Arc<dyn ApiKeyRepository>,
-    messages: Arc<dyn EmailMessageRepository>,
-    suppressions: Arc<dyn SuppressionRepository>,
-    webhooks: Arc<dyn WebhookEndpointRepository>,
 }
 
 impl TenantService {
-    pub fn new(
-        tenants: Arc<dyn TenantRepository>,
-        domains: Arc<dyn SendingDomainRepository>,
-        api_keys: Arc<dyn ApiKeyRepository>,
-        messages: Arc<dyn EmailMessageRepository>,
-        suppressions: Arc<dyn SuppressionRepository>,
-        webhooks: Arc<dyn WebhookEndpointRepository>,
-    ) -> Self {
-        Self {
-            tenants,
-            domains,
-            api_keys,
-            messages,
-            suppressions,
-            webhooks,
-        }
+    pub fn new(tenants: Arc<dyn TenantRepository>) -> Self {
+        Self { tenants }
     }
 
     pub async fn list(&self, trash: TrashFilter, search: Option<&str>) -> Result<Vec<Tenant>, AppError> {
@@ -126,18 +105,9 @@ impl TenantService {
         self.tenants.save(tenant).await
     }
 
+    /// Soft-deletes the record (no dependency check).
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         let mut tenant = self.get(id).await?;
-
-        let checks = vec![
-            ("sending_domains", self.domains.count_active_by_tenant(id).await?),
-            ("api_keys", self.api_keys.count_active_by_tenant(id).await?),
-            ("email_messages", self.messages.count_active_by_tenant(id).await?),
-            ("suppressions", self.suppressions.count_active_by_tenant(id).await?),
-            ("webhook_endpoints", self.webhooks.count_active_by_tenant(id).await?),
-        ];
-        DeletionDependencyGuard::throw_if_has_dependencies(checks)?;
-
         let now = Utc::now();
         tenant.deleted_at = Some(now);
         tenant.updated_at = now;
@@ -195,7 +165,7 @@ impl ApiKeyService {
         })
     }
 
-    /// Soft-deletes an API key. `api_keys` is a leaf entity with no dependent tables.
+    /// Soft-deletes the record (no dependency check).
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         let mut key = self
             .api_keys

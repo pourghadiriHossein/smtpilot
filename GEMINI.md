@@ -24,11 +24,19 @@
   - All HTTP PUT/PATCH endpoints with an `application/json` body MUST distinguish three states per key using `smtpilot_domain::PatchField<T>`: `Unspecified` (omitted -> no change, no validation), `Null` (explicit `null` -> clear nullable field or `422` on required field), `Value(T)` (validated, updated only if different).
   - If no field actually changed, do NOT update `updated_at` and return `200 OK` with the current record.
 
-- **DELETE Endpoints: Dependency Conflict Check (Strict Rule)**:
-  - Every `DELETE` endpoint MUST check active (`deleted_at IS NULL`) dependent records via `DeletionDependencyGuard` before soft-deleting.
-  - If any active dependency exists: return `HTTP 409 Conflict` with `data.dependentTables` (list of table names). The record MUST NOT be deleted.
-  - There is NO `force` mode: never add `force` query parameters or force-delete flags.
-  - Every `DELETE` feature must have tests covering both conflict (`409`) and clean soft-delete (`204`).
+- **DELETE Endpoints: Direct Soft Delete (Strict Rule)**:
+  - Every `DELETE` endpoint soft-deletes the record by setting `deleted_at` and `updated_at` (once the caller is authorized).
+  - There is NO dependency/conflict check and NO `HTTP 409` on `DELETE`.
+  - Return `HTTP 404` if the record is missing or already deleted, and `HTTP 204` on success.
+  - Every `DELETE` feature must have tests covering `204` and a repeated-delete `404`.
+
+- **Endpoint Registry (Strict Rule)**:
+  - Every HTTP endpoint in `smtpilot-api` MUST be declared with `RegistryEndpoint::new(method, service, path, permissions, need_authentication, need_authorization)` using `PlatformService` (`Ags` or `Mail`) and registered through `EndpointRegistry` in `smtpilot-api/src/lib.rs` (no bare `.route(...)` outside `EndpointRegistry`).
+  - Whenever endpoints or their permissions change, re-run `make extract-registries` (or `cargo run -p smtpilot-api -- extract-registries`) to keep `backend/registries/endpoints.json` and `backend/registries/permissions.json` in sync.
+
+- **UUID Primary Keys & Partial Uniqueness (Strict Rule)**:
+  - Every table's primary key `id` MUST be `UUID`.
+  - Every `UNIQUE` constraint/index on soft-deletable tables MUST be partial (`WHERE deleted_at IS NULL`) so soft-deleted records never block uniqueness checks.
 
 - **NO PERSIAN in Source Code**:
   - All comments, variable names, identifiers, and error messages in `.rs`, `.ts`, `.tsx`, `.sql`, and `.sh` files MUST be in English. Persian is allowed ONLY in `.md` documentation files and UI translation dictionaries (`frontend/src/i18n/`).
@@ -41,6 +49,6 @@
   | React Components / Types | `PascalCase` | `StatCard`, `EmailMessage` |
   | TypeScript Variables / Functions | `camelCase` | `scanReports`, `handleSendEmail` |
   | API HTTP Routes | `kebab-case` | `/api/v1/sending-ips`, `/api/v1/ip-pools` |
-  | JSON Request/Response Keys & Pagination | `camelCase` | `dailyQuota`, `perPage`, `dependentTables` |
+  | JSON Request/Response Keys & Pagination | `camelCase` | `dailyQuota`, `perPage`, `blacklistHits` |
   | PostgreSQL Tables & Columns | `snake_case` | `sending_domains`, `dkim_public_key` |
   | Migration Files | `PascalCase` (after timestamp) | `20261125000001_CreateInitialSchema.sql` |

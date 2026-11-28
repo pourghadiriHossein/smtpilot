@@ -5,17 +5,15 @@ use uuid::Uuid;
 
 use smtpilot_domain::{
     apply_nullable, apply_required, validate_not_null_when_specified, AppError, DkimSigner,
-    DnsInspector, DomainDnsReport, DomainStatus, EmailMessageRepository, SendingDomain,
-    SendingDomainRepository, TenantRepository, TrashFilter,
+    DnsInspector, DomainDnsReport, DomainStatus, SendingDomain, SendingDomainRepository,
+    TenantRepository, TrashFilter,
 };
 
 use crate::dtos::{CreateSendingDomainDto, UpdateSendingDomainDto};
-use crate::guards::DeletionDependencyGuard;
 
 pub struct SendingDomainService {
     domains: Arc<dyn SendingDomainRepository>,
     tenants: Arc<dyn TenantRepository>,
-    messages: Arc<dyn EmailMessageRepository>,
     dkim: Arc<dyn DkimSigner>,
     dns: Arc<dyn DnsInspector>,
 }
@@ -24,14 +22,12 @@ impl SendingDomainService {
     pub fn new(
         domains: Arc<dyn SendingDomainRepository>,
         tenants: Arc<dyn TenantRepository>,
-        messages: Arc<dyn EmailMessageRepository>,
         dkim: Arc<dyn DkimSigner>,
         dns: Arc<dyn DnsInspector>,
     ) -> Self {
         Self {
             domains,
             tenants,
-            messages,
             dkim,
             dns,
         }
@@ -140,11 +136,9 @@ impl SendingDomainService {
         self.domains.save(domain).await
     }
 
+    /// Soft-deletes the record (no dependency check).
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         let mut domain = self.get(id).await?;
-        let msg_count = self.messages.count_active_by_domain(id).await?;
-        DeletionDependencyGuard::throw_if_has_dependencies(vec![("email_messages", msg_count)])?;
-
         let now = Utc::now();
         domain.deleted_at = Some(now);
         domain.updated_at = now;

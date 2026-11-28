@@ -13,3 +13,10 @@
   - پیاده‌سازی `TenantRepository` و `ApiKeyRepository` روی `PgStore` (`sqlx`) با بازگرداندن ردیف واقعی از `RETURNING *`.
   - افزودن ایندکس یکتای جزئی `uq_tenants_slug_active` و `idx_api_keys_tenant_id` به همراه `CHECK`های وضعیت، سهمیه و فرمت `slug`.
   - تکمیل تست‌های یکپارچه برای `DELETE /api/v1/api-keys/{id}` (`204`، `404` در حذف مجدد و بررسی `trash=true`) روی هر دو موتور `memory` و `postgres`.
+
+## ۱۴۰۵/۰۹/۰۷ (۲۰۲۶/۱۱/۲۸) — حذف قانون ۴۰۹ و تبدیل DELETE به Soft Delete مستقیم
+- **خواسته کاربر:** حذف بررسی تداخل حذف (`409 Conflict`) چون متعلق به پروژه دیگری بوده است.
+- **تصمیم و پیاده‌سازی:**
+  - حذف `DeletionDependencyGuard` از `TenantService::delete` و ساده‌سازی سازنده `TenantService` (نگهداری فقط `TenantRepository`).
+  - حذف `count_active_by_tenant` از `ApiKeyRepository`.
+  - به‌روزرسانی تست `DELETE /api/v1/tenants/{id}` به Soft Delete مستقیم (`204`، سپس `404` و بررسی `trash=true`).

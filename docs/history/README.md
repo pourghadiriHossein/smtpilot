@@ -8,6 +8,8 @@
 - [sending_domains.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/sending_domains.md) — `SendingDomain`
 - [email_messages.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/email_messages.md) — `EmailMessage`
 - [suppressions_inbound_and_webhooks.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/suppressions_inbound_and_webhooks.md) — `Suppression`، `InboundEvent` و `WebhookEndpoint`
+- [endpoints.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/endpoints.md) — `Endpoint` (`endpoints`)
+- [users_and_roles.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/users_and_roles.md) — `User` و `Role` (`users`, `roles`, `role_user`, `permission_user`)
 
 ## قانون نگهداری
 در پایان هر درخواست که تغییری در منطق، API، دیتابیس یا معماری یک Entity ایجاد کند، خلاصه تصمیم و تغییر با تاریخ به فایل مربوط به همان Entity اضافه می‌شود.

@@ -19,7 +19,8 @@ smtpilot-infrastructure (MIME / DKIM / Bounce Parser / DNSBL / Transport / Store
 
 1. **Single Responsibility Principle (SRP):**
    - کنترلرهای `smtpilot-api` صرفاً درخواست HTTP را به DTO نگاشت کرده و به سرویس مربوطه پاس می‌دهند.
-   - `DeletionDependencyGuard` فقط مسئول چک کردن تداخل حذف است.
+   - `endpoint_guard_middleware` صرفاً تطبیق Regex اندپوینت، فراخوانی `TokenAuthenticator` و `PermissionAuthorizer` را انجام می‌دهد و منطق توکن/دسترسی از طریق Traitهای `smtpilot-domain` تزریق می‌شود.
+   - `ResultBuilder` و `query_builder` (`JsonApiQueryOptions`، `parse_filters`، `parse_sort`، `shape_json` و `postgres::query_builder`) مسئولیت ساخت پاسخ استاندارد و فیلتر/مرتب‌سازی/شکل‌دهی داده‌ها را به صورت تفکیک‌شده بر عهده دارند.
    - `StalwartMimeComposer` فقط MIME می‌سازد؛ `RsaDkimSigner` فقط کلید و امضای DKIM تولید می‌کند؛ `SystemDnsInspector` فقط استعلام DNS/DNSBL می‌گیرد.
 2. **Open/Closed Principle (OCP):**
    - موتور ذخیره‌سازی `PgStore` (با `sqlx` روی PostgreSQL) و `InMemoryStore` هر دو Traitهای `smtpilot-domain` را پیاده‌سازی می‌کنند و بدون تغییر در `smtpilot-application` جایگزین یکدیگر می‌شوند. ترکیب وابستگی‌ها در `smtpilot-api/src/state.rs` از طریق `Repositories` و `Adapters` انجام می‌شود.
@@ -36,5 +37,5 @@ smtpilot-infrastructure (MIME / DKIM / Bounce Parser / DNSBL / Transport / Store
   - کلید غایب در JSON -> `Unspecified` (بدون تغییر و بدون اعتبارسنجی)
   - مقدار صریح `null` -> `Null` (روی فیلدهای اجباری خطای `422` و روی فیلدهای Nullable مقدار `None`)
   - مقدار برابر با مقدار فعلی -> No-op (`updatedAt` دست‌نخورده می‌ماند و `200 OK` برمی‌گردد).
-- **DELETE Dependency Conflict (`409 Conflict`):**
-  - پیش از Soft Delete، وجود رکوردهای فعال در جداول وابسته بررسی می‌شود و در صورت وجود، خطای `409` همراه با `data.dependentTables` برگردانده می‌شود.
+- **DELETE = Soft Delete مستقیم:**
+  - تمام اندپوینت‌های `DELETE` بدون بررسی جداول وابسته، رکورد را به صورت مستقیم Soft Delete می‌کنند (`deleted_at` / `updated_at`) و `204 No Content` برمی‌گردانند (یا `404` اگر رکورد یافت نشود / قبلاً حذف شده باشد).

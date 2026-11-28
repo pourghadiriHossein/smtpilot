@@ -2,6 +2,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::enums::{PlatformService, UserStatus};
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum TenantStatus {
@@ -209,4 +211,115 @@ pub struct InboundEvent {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndpointRecord {
+    pub id: Uuid,
+    pub method: String,
+    pub service: PlatformService,
+    pub path: String,
+    pub need_authentication: bool,
+    pub need_authorization: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRecord {
+    pub id: Uuid,
+    pub key: String,
+    pub title: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EndpointSyncItem {
+    pub method: String,
+    pub service: PlatformService,
+    pub path: String,
+    pub need_authentication: bool,
+    pub need_authorization: bool,
+    pub permission_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PermissionSyncItem {
+    pub key: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EndpointWithPermissions {
+    pub endpoint: EndpointRecord,
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthenticatedSubject {
+    pub subject_id: String,
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct User {
+    pub id: Uuid,
+    pub username: Option<String>,
+    pub email: Option<String>,
+    pub country_code: Option<String>,
+    pub phone: Option<String>,
+    #[serde(skip_serializing)]
+    pub password: String,
+    pub status: UserStatus,
+    pub email_verify_at: Option<DateTime<Utc>>,
+    pub phone_verify_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserWithAccess {
+    #[serde(flatten)]
+    pub user: User,
+    pub roles: Vec<String>,
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Role {
+    pub id: Uuid,
+    pub key: String,
+    pub title: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RoleSyncItem {
+    pub key: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AdminBootstrapInput {
+    pub username: Option<String>,
+    pub email: Option<String>,
+    pub password_hash: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AdminBootstrapResult {
+    pub user_id: Uuid,
+    pub created: bool,
+    pub assigned_permissions_count: usize,
 }

@@ -11,9 +11,9 @@ pub enum TrashFilter {
 
 impl TrashFilter {
     pub fn from_query(val: Option<&str>) -> Self {
-        match val {
-            Some("true") => Self::TrashOnly,
-            Some("all") => Self::All,
+        match val.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("true") | Some("1") => Self::TrashOnly,
+            Some("all") | Some("with") | Some("*") => Self::All,
             _ => Self::ActiveOnly,
         }
     }

@@ -16,3 +16,8 @@
 - **تصمیم و پیاده‌سازی:**
   - پیاده‌سازی `EmailMessageRepository` روی `PgStore` با نگاشت Enumها به `snake_case` (مثل `dry_run`).
   - افزودن ایندکس‌های جزئی روی `(tenant_id, created_at DESC)`، `sending_domain_id` و `sending_ip_id` و `CHECK`های `stream_type` و `status`.
+
+## ۱۴۰۵/۰۹/۰۷ (۲۰۲۶/۱۱/۲۸) — حذف متدهای شمارش وابستگی DELETE
+- **خواسته کاربر:** حذف بررسی تداخل حذف (`409 Conflict`) چون متعلق به پروژه دیگری بوده است.
+- **تصمیم و پیاده‌سازی:**
+  - حذف متدهای `count_active_by_tenant`، `count_active_by_domain` و `count_active_by_ip` از `EmailMessageRepository` و پیاده‌سازی‌های `InMemoryStore` و `PgStore`.

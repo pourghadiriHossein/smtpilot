@@ -12,3 +12,8 @@
   - پیاده‌سازی `SuppressionRepository`، `WebhookEndpointRepository` و `InboundEventRepository` روی `PgStore`.
   - افزودن بررسی تکراری بودن ایمیل در `SuppressionService::create` (خطای `422`) و ایندکس یکتای جزئی `uq_suppressions_tenant_email_active`.
   - تکمیل تست‌های `204`/`404`/`trash=true` برای `suppressions` و `webhook-endpoints` روی هر دو موتور `memory` و `postgres`.
+
+## ۱۴۰۵/۰۹/۰۷ (۲۰۲۶/۱۱/۲۸) — حذف متدهای شمارش وابستگی DELETE
+- **خواسته کاربر:** حذف بررسی تداخل حذف (`409 Conflict`) چون متعلق به پروژه دیگری بوده است.
+- **تصمیم و پیاده‌سازی:**
+  - حذف `count_active_by_tenant` از `SuppressionRepository` و `WebhookEndpointRepository` و یکسان‌سازی مستندات حذف نرم مستقیم.

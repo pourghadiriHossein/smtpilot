@@ -5,6 +5,27 @@ export interface ApiResponse<T> {
   data: T;
 }
 
+export interface AuthUser {
+  id: string;
+  username: string | null;
+  email: string | null;
+  countryCode: string | null;
+  phone: string | null;
+  status: "active" | "inactive";
+  emailVerifyAt: string | null;
+  phoneVerifyAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  roles: string[];
+  permissions: string[];
+}
+
+export interface AuthResponse {
+  token: string;
+  isNewUser: boolean;
+  user: AuthUser;
+}
+
 export interface PaginationMeta {
   total: number;
   perPage: number;

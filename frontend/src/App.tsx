@@ -1,874 +1,158 @@
 import { useEffect, useState } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  Globe,
-  Key,
-  Languages,
-  Mail,
-  RefreshCw,
-  Send,
-  Server,
-  ShieldAlert,
-  ShieldCheck,
-  Trash2,
-  Users,
-  Webhook
-} from "lucide-react";
-import { translations, type Lang } from "./i18n/translations";
-import { api } from "./services/api";
-import type {
-  ApiKey,
-  DashboardStats,
-  EmailMessage,
-  InboundEvent,
-  IpPool,
-  IpReputationReport,
-  MimePreview,
-  SendingDomain,
-  SendingIp,
-  Suppression,
-  Tenant,
-  WebhookEndpoint
-} from "./types/api";
+import { AdminDashboard } from "./components/AdminDashboard";
+import { AuthPage } from "./components/AuthPage";
+import { LandingPage } from "./components/LandingPage";
+import { UserDashboard } from "./components/UserDashboard";
+import { useTheme } from "./hooks/useTheme";
+import type { Lang } from "./i18n/translations";
+import { api, getStoredToken, setStoredToken } from "./services/api";
+import type { AuthUser } from "./types/api";
 
-type Tab = "overview" | "tenants" | "ips" | "domains" | "composer" | "suppressions";
+type RoutePath = "/" | "/login" | "/dashboard";
+
+function normalizePath(pathname: string): RoutePath {
+  if (pathname === "/login") return "/login";
+  if (pathname === "/dashboard") return "/dashboard";
+  return "/";
+}
 
 export default function App() {
   const [lang, setLang] = useState<Lang>("fa");
-  const [tab, setTab] = useState<Tab>("overview");
-  const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const { theme, toggleTheme } = useTheme();
+  const [route, setRoute] = useState<RoutePath>(() => normalizePath(window.location.pathname));
 
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
-  const [ipPools, setIpPools] = useState<IpPool[]>([]);
-  const [sendingIps, setSendingIps] = useState<SendingIp[]>([]);
-  const [domains, setDomains] = useState<SendingDomain[]>([]);
-  const [messages, setMessages] = useState<EmailMessage[]>([]);
-  const [suppressions, setSuppressions] = useState<Suppression[]>([]);
-  const [webhooks, setWebhooks] = useState<WebhookEndpoint[]>([]);
-  const [inboundEvents, setInboundEvents] = useState<InboundEvent[]>([]);
-
-  // Form states
-  const [newTenantName, setNewTenantName] = useState("");
-  const [newTenantSlug, setNewTenantSlug] = useState("");
-  const [newKeyName, setNewKeyName] = useState("");
-  const [createdKeySecret, setCreatedKeySecret] = useState<string | null>(null);
-
-  const [scanStart, setScanStart] = useState("46.209.12.18");
-  const [scanEnd, setScanEnd] = useState("46.209.12.26");
-  const [scanReports, setScanReports] = useState<IpReputationReport[]>([]);
-
-  const [newDomain, setNewDomain] = useState("");
-  const [fromEmail, setFromEmail] = useState("no-reply@mail.icot.ir");
-  const [toEmail, setToEmail] = useState("user@example.com");
-  const [subject, setSubject] = useState("smtpilot Anti-Spam Verification Test");
-  const [htmlBody, setHtmlBody] = useState(
-    "<h2>Hello from smtpilot</h2><p>Your OTP code is <b>492810</b>.</p>"
-  );
-  const [unsubscribeUrl, setUnsubscribeUrl] = useState("https://mail.icot.ir/unsubscribe/1");
-  const [streamType, setStreamType] = useState<"transactional" | "marketing">("transactional");
-  const [mimePreview, setMimePreview] = useState<MimePreview | null>(null);
-
-  const [rawBounce, setRawBounce] = useState(
-    "From: mailer-daemon@mx.google.com\r\nTo: bounce@mail.icot.ir\r\nSubject: Delivery Status Notification (Failure)\r\n\r\n550 5.1.1 The email account dead-box@example.org does not exist."
-  );
-  const [newWebhookUrl, setNewWebhookUrl] = useState("");
-
-  const t = translations[lang];
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [isNewUser, setIsNewUser] = useState(false);
+  const [authChecked, setAuthChecked] = useState<boolean>(() => !getStoredToken());
+  const [panelView, setPanelView] = useState<"admin" | "user">("admin");
 
   useEffect(() => {
     document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
     document.documentElement.lang = lang;
   }, [lang]);
 
-  const loadAll = async () => {
-    setLoading(true);
-    try {
-      const [s, tn, ak, ipP, sIps, doms, msgs, sups, whs, inb] = await Promise.all([
-        api.getStats(),
-        api.listTenants(),
-        api.listApiKeys(),
-        api.listIpPools(),
-        api.listSendingIps(),
-        api.listDomains(),
-        api.listMessages(),
-        api.listSuppressions(),
-        api.listWebhooks(),
-        api.listInboundEvents()
-      ]);
-      setStats(s.stats);
-      setTenants(tn.tenants);
-      setApiKeys(ak.apiKeys);
-      setIpPools(ipP.ipPools);
-      setSendingIps(sIps.sendingIps);
-      setDomains(doms.sendingDomains);
-      setMessages(msgs.emailMessages);
-      setSuppressions(sups.suppressions);
-      setWebhooks(whs.webhookEndpoints);
-      setInboundEvents(inb.inboundEvents);
-    } catch (err) {
-      setNotice({ type: "err", text: (err as Error).message });
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(normalizePath(window.location.pathname));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const navigate = (next: RoutePath) => {
+    if (window.location.pathname !== next) {
+      window.history.pushState({}, "", next);
     }
+    setRoute(next);
   };
 
   useEffect(() => {
-    loadAll();
+    const token = getStoredToken();
+    if (!token) {
+      setAuthChecked(true);
+      return;
+    }
+
+    api
+      .me()
+      .then((res) => {
+        setUser(res.user);
+        setPanelView(res.user.roles.includes("superAdmin") ? "admin" : "user");
+      })
+      .catch(() => {
+        setStoredToken(null);
+        setUser(null);
+      })
+      .finally(() => {
+        setAuthChecked(true);
+      });
   }, []);
 
-  const showOk = (text: string) => setNotice({ type: "ok", text });
-  const showErr = (err: unknown) => setNotice({ type: "err", text: (err as Error).message });
-
-  const defaultTenantId = tenants[0]?.id ?? "";
-
-  const handleCreateTenant = async () => {
-    try {
-      await api.createTenant({
-        name: newTenantName,
-        slug: newTenantSlug,
-        dailyQuota: 10000,
-        monthlyQuota: 200000
-      });
-      setNewTenantName("");
-      setNewTenantSlug("");
-      showOk(lang === "fa" ? "مستاجر با موفقیت ایجاد شد." : "Tenant created.");
-      await loadAll();
-    } catch (e) {
-      showErr(e);
+  useEffect(() => {
+    if (!authChecked) return;
+    if (route === "/dashboard" && !user) {
+      navigate("/login");
+    } else if (route === "/login" && user) {
+      navigate("/dashboard");
     }
+  }, [authChecked, route, user]);
+
+  const toggleLang = () => setLang((prev) => (prev === "fa" ? "en" : "fa"));
+
+  const handleAuthenticated = (authedUser: AuthUser, created: boolean) => {
+    setUser(authedUser);
+    setIsNewUser(created);
+    setPanelView(authedUser.roles.includes("superAdmin") ? "admin" : "user");
+    navigate("/dashboard");
   };
 
-  const handleDeleteTenant = async (id: string) => {
-    try {
-      await api.deleteTenant(id);
-      showOk(lang === "fa" ? "مستاجر حذف شد." : "Tenant deleted.");
-      await loadAll();
-    } catch (e) {
-      showErr(e);
-    }
+  const handleLogout = () => {
+    setStoredToken(null);
+    setUser(null);
+    setIsNewUser(false);
+    navigate("/");
   };
 
-  const handleCreateApiKey = async () => {
-    if (!defaultTenantId) return;
-    try {
-      const res = await api.createApiKey({ tenantId: defaultTenantId, name: newKeyName });
-      setCreatedKeySecret(res.plainTextKey);
-      setNewKeyName("");
-      await loadAll();
-    } catch (e) {
-      showErr(e);
-    }
-  };
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
+      </div>
+    );
+  }
 
-  const handleScanSubnet = async () => {
-    setLoading(true);
-    try {
-      const res = await api.scanSubnet(scanStart, scanEnd);
-      setScanReports(res.reports);
-      showOk(
-        lang === "fa"
-          ? `اسکن ${res.reports.length} آدرس IP انجام شد.`
-          : `Scanned ${res.reports.length} IP addresses.`
+  if (route === "/login") {
+    return (
+      <AuthPage
+        lang={lang}
+        onToggleLang={toggleLang}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onAuthenticated={handleAuthenticated}
+        onBackHome={() => navigate("/")}
+      />
+    );
+  }
+
+  if (route === "/dashboard" && user) {
+    const isAdmin = user.roles.includes("superAdmin");
+    if (isAdmin && panelView === "admin") {
+      return (
+        <AdminDashboard
+          lang={lang}
+          onToggleLang={toggleLang}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onSwitchToUser={() => setPanelView("user")}
+          onLogout={handleLogout}
+        />
       );
-    } catch (e) {
-      showErr(e);
-    } finally {
-      setLoading(false);
     }
-  };
 
-  const handleCheckIp = async (id: string) => {
-    setLoading(true);
-    try {
-      await api.checkIpReputation(id);
-      showOk(lang === "fa" ? "اعتبار IP بروزرسانی شد." : "IP reputation updated.");
-      await loadAll();
-    } catch (e) {
-      showErr(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCreateDomain = async () => {
-    if (!defaultTenantId) return;
-    try {
-      await api.createDomain({
-        tenantId: defaultTenantId,
-        ipPoolId: ipPools[0]?.id,
-        domain: newDomain
-      });
-      setNewDomain("");
-      showOk(lang === "fa" ? "دامنه و کلید DKIM 2048-bit ساخته شد." : "Domain and DKIM key created.");
-      await loadAll();
-    } catch (e) {
-      showErr(e);
-    }
-  };
-
-  const handleVerifyDomain = async (id: string) => {
-    setLoading(true);
-    try {
-      await api.verifyDomainDns(id);
-      showOk(lang === "fa" ? "بررسی SPF/DKIM/DMARC انجام شد." : "DNS check completed.");
-      await loadAll();
-    } catch (e) {
-      showErr(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handlePreviewMime = async () => {
-    if (!defaultTenantId) return;
-    try {
-      const res = await api.previewMime({
-        tenantId: defaultTenantId,
-        fromName: "smtpilot Mailer",
-        fromEmail,
-        toEmail,
-        subject,
-        htmlBody,
-        unsubscribeUrl
-      });
-      setMimePreview(res.preview);
-    } catch (e) {
-      showErr(e);
-    }
-  };
-
-  const handleSendEmail = async () => {
-    if (!defaultTenantId) return;
-    try {
-      const res = await api.sendEmail({
-        tenantId: defaultTenantId,
-        fromName: "smtpilot Mailer",
-        fromEmail,
-        toEmail,
-        subject,
-        htmlBody,
-        streamType,
-        unsubscribeUrl
-      });
-      showOk(`Status: ${res.emailMessage.status} — ${res.emailMessage.smtpResponse ?? ""}`);
-      await loadAll();
-    } catch (e) {
-      showErr(e);
-    }
-  };
-
-  const handleSimulateBounce = async () => {
-    if (!defaultTenantId) return;
-    try {
-      const res = await api.simulateBounce({ tenantId: defaultTenantId, rawEmail: rawBounce });
-      showOk(`Parsed ${res.inboundEvent.eventType} for ${res.inboundEvent.recipientEmail}`);
-      await loadAll();
-    } catch (e) {
-      showErr(e);
-    }
-  };
-
-  const handleCreateWebhook = async () => {
-    if (!defaultTenantId) return;
-    try {
-      await api.createWebhook({ tenantId: defaultTenantId, url: newWebhookUrl });
-      setNewWebhookUrl("");
-      showOk(lang === "fa" ? "وب‌هوک ثبت شد." : "Webhook created.");
-      await loadAll();
-    } catch (e) {
-      showErr(e);
-    }
-  };
-
-  const navItems: { id: Tab; label: string; icon: JSX.Element }[] = [
-    { id: "overview", label: t.nav.overview, icon: <Activity className="w-4 h-4" /> },
-    { id: "tenants", label: t.nav.tenants, icon: <Users className="w-4 h-4" /> },
-    { id: "ips", label: t.nav.ips, icon: <Server className="w-4 h-4" /> },
-    { id: "domains", label: t.nav.domains, icon: <Globe className="w-4 h-4" /> },
-    { id: "composer", label: t.nav.composer, icon: <Send className="w-4 h-4" /> },
-    { id: "suppressions", label: t.nav.suppressions, icon: <ShieldAlert className="w-4 h-4" /> }
-  ];
+    return (
+      <UserDashboard
+        lang={lang}
+        onToggleLang={toggleLang}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        user={user}
+        isNewUser={isNewUser}
+        isAdmin={isAdmin}
+        onSwitchToAdmin={isAdmin ? () => setPanelView("admin") : undefined}
+        onLogout={handleLogout}
+      />
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col md:flex-row">
-      {/* Sidebar */}
-      <aside className="w-full md:w-72 bg-slate-900 border-b md:border-b-0 md:border-e border-slate-800 p-5 flex flex-col justify-between">
-        <div>
-          <div className="flex items-center gap-3 mb-2">
-            <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-              <Mail className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight text-white">{t.brand}</h1>
-              <p className="text-xs text-slate-400">{t.subtitle}</p>
-            </div>
-          </div>
-
-          <nav className="mt-6 space-y-1.5">
-            {navItems.map((item) => (
-              <button
-                key={item.id}
-                onClick={() => setTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
-                  tab === item.id
-                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                    : "text-slate-300 hover:bg-slate-800/70"
-                }`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </nav>
-        </div>
-
-        <div className="mt-6 pt-4 border-t border-slate-800 flex items-center justify-between gap-2">
-          <button
-            onClick={() => setLang(lang === "fa" ? "en" : "fa")}
-            className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-          >
-            <Languages className="w-4 h-4" />
-            {t.common.langToggle}
-          </button>
-          <button
-            onClick={loadAll}
-            className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            {t.common.refresh}
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content */}
-      <main className="flex-1 p-6 md:p-8 overflow-y-auto space-y-6">
-        {notice && (
-          <div
-            className={`p-3.5 rounded-xl border text-sm flex items-center justify-between ${
-              notice.type === "ok"
-                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                : "bg-rose-500/10 border-rose-500/30 text-rose-300"
-            }`}
-          >
-            <span>{notice.text}</span>
-            <button onClick={() => setNotice(null)} className="text-xs opacity-70 hover:opacity-100">
-              ✕
-            </button>
-          </div>
-        )}
-
-        {/* OVERVIEW */}
-        {tab === "overview" && stats && (
-          <div className="space-y-6">
-            <h2 className="text-2xl font-bold">{t.overview.title}</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <StatCard label={t.overview.activeIps} value={stats.activeIps} tone="emerald" />
-              <StatCard
-                label={t.overview.badIps}
-                value={stats.pausedOrBlacklistedIps}
-                tone="rose"
-              />
-              <StatCard label={t.overview.avgRep} value={`${stats.averageIpReputation}/100`} tone="sky" />
-              <StatCard label={t.overview.verifiedDomains} value={stats.verifiedDomains} tone="emerald" />
-              <StatCard label={t.overview.tenants} value={stats.totalTenants} tone="slate" />
-              <StatCard label={t.overview.delivered} value={stats.deliveredMessages} tone="emerald" />
-              <StatCard label={t.overview.suppressed} value={stats.suppressedRecipients} tone="amber" />
-              <StatCard label={t.overview.bounces} value={stats.inboundBouncesCount} tone="rose" />
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-              <h3 className="font-semibold mb-3">Recent Email Dispatches</h3>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-start">
-                  <thead className="text-slate-400 border-b border-slate-800">
-                    <tr>
-                      <th className="py-2 text-start">From</th>
-                      <th className="py-2 text-start">To</th>
-                      <th className="py-2 text-start">Subject</th>
-                      <th className="py-2 text-start">DKIM / Text / Unsub</th>
-                      <th className="py-2 text-start">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {messages.map((m) => (
-                      <tr key={m.id}>
-                        <td className="py-2.5 font-mono text-xs">{m.fromEmail}</td>
-                        <td className="py-2.5 font-mono text-xs">{m.toEmail}</td>
-                        <td className="py-2.5">{m.subject}</td>
-                        <td className="py-2.5 text-xs">
-                          {m.dkimSigned ? "DKIM✓ " : ""}
-                          {m.hasTextFallback ? "TXT✓ " : ""}
-                          {m.hasUnsubscribeHeader ? "8058✓" : ""}
-                        </td>
-                        <td className="py-2.5">
-                          <span className="px-2 py-0.5 rounded-md text-xs bg-slate-800 text-slate-200">
-                            {m.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TENANTS & API KEYS */}
-        {tab === "tenants" && (
-          <div className="space-y-6">
-            <h2 className="text-2xl font-bold">{t.nav.tenants}</h2>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 grid grid-cols-1 md:grid-cols-3 gap-3">
-              <input
-                value={newTenantName}
-                onChange={(e) => setNewTenantName(e.target.value)}
-                placeholder="Tenant Name (e.g. Acme SaaS)"
-                className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm"
-              />
-              <input
-                value={newTenantSlug}
-                onChange={(e) => setNewTenantSlug(e.target.value)}
-                placeholder="kebab-slug (e.g. acme-saas)"
-                className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm"
-              />
-              <button
-                onClick={handleCreateTenant}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-4 py-2 text-sm font-medium"
-              >
-                {t.common.create} Tenant
-              </button>
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-              {tenants.map((ten) => (
-                <div
-                  key={ten.id}
-                  className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-950 border border-slate-800"
-                >
-                  <div>
-                    <div className="font-semibold">
-                      {ten.name}{" "}
-                      <span className="text-xs font-mono text-slate-400">({ten.slug})</span>
-                    </div>
-                    <div className="text-xs text-slate-400 mt-0.5">
-                      Quota: {ten.sentToday}/{ten.dailyQuota} daily · {ten.sentThisMonth}/
-                      {ten.monthlyQuota} monthly
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => handleDeleteTenant(ten.id)}
-                    className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    {t.common.delete}
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center gap-2 font-semibold">
-                <Key className="w-4 h-4 text-amber-400" /> API Keys
-              </div>
-              <div className="flex gap-3">
-                <input
-                  value={newKeyName}
-                  onChange={(e) => setNewKeyName(e.target.value)}
-                  placeholder="API Key Name"
-                  className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm"
-                />
-                <button
-                  onClick={handleCreateApiKey}
-                  className="bg-amber-600 hover:bg-amber-500 text-white rounded-xl px-4 py-2 text-sm font-medium"
-                >
-                  Generate Key
-                </button>
-              </div>
-              {createdKeySecret && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs font-mono break-all">
-                  Save this key now: {createdKeySecret}
-                </div>
-              )}
-              <div className="space-y-2">
-                {apiKeys.map((k) => (
-                  <div
-                    key={k.id}
-                    className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 text-sm"
-                  >
-                    <div>
-                      <span className="font-medium">{k.name}</span>{" "}
-                      <span className="font-mono text-xs text-slate-400">{k.keyPrefix}...</span>
-                    </div>
-                    <button
-                      onClick={() => api.deleteApiKey(k.id).then(loadAll).catch(showErr)}
-                      className="text-rose-400 hover:text-rose-300 text-xs"
-                    >
-                      Revoke
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* IP POOLS & DNSBL SCANNER */}
-        {tab === "ips" && (
-          <div className="space-y-6">
-            <h2 className="text-2xl font-bold">{t.ips.title}</h2>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-              <h3 className="font-semibold">{t.ips.scanTitle}</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <input
-                  value={scanStart}
-                  onChange={(e) => setScanStart(e.target.value)}
-                  placeholder={t.ips.startIp}
-                  className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm font-mono"
-                />
-                <input
-                  value={scanEnd}
-                  onChange={(e) => setScanEnd(e.target.value)}
-                  placeholder={t.ips.endIp}
-                  className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm font-mono"
-                />
-                <button
-                  onClick={handleScanSubnet}
-                  className="bg-sky-600 hover:bg-sky-500 text-white rounded-xl px-4 py-2 text-sm font-medium"
-                >
-                  {t.ips.runScan}
-                </button>
-              </div>
-              {scanReports.length > 0 && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="text-slate-400 border-b border-slate-800">
-                      <tr>
-                        <th className="py-2 text-start">IP</th>
-                        <th className="py-2 text-start">PTR</th>
-                        <th className="py-2 text-start">Score</th>
-                        <th className="py-2 text-start">DNSBL Hits</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800">
-                      {scanReports.map((r) => (
-                        <tr key={r.ipAddress}>
-                          <td className="py-2 font-mono">{r.ipAddress}</td>
-                          <td className="py-2 font-mono">{r.ptrRecord ?? "NO_PTR"}</td>
-                          <td className="py-2">{r.reputationScore}/100</td>
-                          <td className="py-2 text-rose-300">
-                            {r.blacklistHits.length ? r.blacklistHits.join(", ") : "CLEAN"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-              {sendingIps.map((ip) => (
-                <div
-                  key={ip.id}
-                  className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-slate-950 border border-slate-800"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold">{ip.ipAddress}</span>
-                      <span className="text-xs text-slate-400 font-mono">({ip.ehloHostname})</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-xs ${
-                          ip.status === "blacklisted"
-                            ? "bg-rose-500/20 text-rose-300"
-                            : ip.status === "active"
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-amber-500/20 text-amber-300"
-                        }`}
-                      >
-                        {ip.status}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      Warm-up: {ip.sentToday}/{ip.dailyLimit} · Score: {ip.reputationScore}/100 ·
-                      PTR: {ip.ptrRecord ?? "—"}
-                    </div>
-                    {ip.blacklistHits.length > 0 && (
-                      <div className="text-xs text-rose-400">
-                        Hits: {ip.blacklistHits.join(" | ")}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    onClick={() => handleCheckIp(ip.id)}
-                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium"
-                  >
-                    {t.ips.checkNow}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* DOMAINS & DNS */}
-        {tab === "domains" && (
-          <div className="space-y-6">
-            <h2 className="text-2xl font-bold">{t.nav.domains}</h2>
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex gap-3">
-              <input
-                value={newDomain}
-                onChange={(e) => setNewDomain(e.target.value)}
-                placeholder="e.g. mail.yourdomain.com"
-                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm font-mono"
-              />
-              <button
-                onClick={handleCreateDomain}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-4 py-2 text-sm font-medium"
-              >
-                Add Domain + 2048-bit DKIM
-              </button>
-            </div>
-            <div className="space-y-4">
-              {domains.map((d) => (
-                <div
-                  key={d.id}
-                  className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="font-mono font-bold text-lg">{d.domain}</span>
-                      <span className="ms-3 text-xs px-2 py-0.5 rounded bg-slate-800">
-                        {d.status}
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => handleVerifyDomain(d.id)}
-                      className="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-medium"
-                    >
-                      {t.common.verify}
-                    </button>
-                  </div>
-                  <div className="flex gap-4 text-xs">
-                    <span className={d.spfVerified ? "text-emerald-400" : "text-amber-400"}>
-                      SPF {d.spfVerified ? "✓" : "Pending"}
-                    </span>
-                    <span className={d.dkimVerified ? "text-emerald-400" : "text-amber-400"}>
-                      DKIM ({d.dkimSelector}._domainkey) {d.dkimVerified ? "✓" : "Pending"}
-                    </span>
-                    <span className={d.dmarcVerified ? "text-emerald-400" : "text-amber-400"}>
-                      DMARC {d.dmarcVerified ? "✓" : "Pending"}
-                    </span>
-                  </div>
-                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs break-all text-slate-300">
-                    {d.dkimSelector}._domainkey.{d.domain} TXT &quot;{d.dkimPublicKey}&quot;
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* COMPOSER & MIME PRE-FLIGHT */}
-        {tab === "composer" && (
-          <div className="space-y-6">
-            <h2 className="text-2xl font-bold">{t.nav.composer}</h2>
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <input
-                  value={fromEmail}
-                  onChange={(e) => setFromEmail(e.target.value)}
-                  placeholder="From Email"
-                  className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm font-mono"
-                />
-                <input
-                  value={toEmail}
-                  onChange={(e) => setToEmail(e.target.value)}
-                  placeholder="To Email"
-                  className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm font-mono"
-                />
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <input
-                  value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  placeholder="Subject"
-                  className="md:col-span-2 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm"
-                />
-                <select
-                  value={streamType}
-                  onChange={(e) =>
-                    setStreamType(e.target.value as "transactional" | "marketing")
-                  }
-                  className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm"
-                >
-                  <option value="transactional">Transactional</option>
-                  <option value="marketing">Marketing</option>
-                </select>
-              </div>
-              <input
-                value={unsubscribeUrl}
-                onChange={(e) => setUnsubscribeUrl(e.target.value)}
-                placeholder="RFC 8058 One-Click Unsubscribe URL"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm font-mono"
-              />
-              <textarea
-                rows={4}
-                value={htmlBody}
-                onChange={(e) => setHtmlBody(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm font-mono"
-              />
-              <div className="flex gap-3">
-                <button
-                  onClick={handlePreviewMime}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium"
-                >
-                  Pre-Flight MIME + DKIM Preview
-                </button>
-                <button
-                  onClick={handleSendEmail}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium"
-                >
-                  Send Email
-                </button>
-              </div>
-            </div>
-
-            {mimePreview && (
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-                <div className="flex flex-wrap gap-3 text-xs">
-                  <span className="flex items-center gap-1 text-emerald-400">
-                    <ShieldCheck className="w-4 h-4" /> DKIM Signed
-                  </span>
-                  <span className="flex items-center gap-1 text-emerald-400">
-                    <CheckCircle2 className="w-4 h-4" /> Auto text/plain:{" "}
-                    {String(mimePreview.hasTextFallback)}
-                  </span>
-                  <span className="flex items-center gap-1 text-emerald-400">
-                    <CheckCircle2 className="w-4 h-4" /> RFC 8058 One-Click:{" "}
-                    {String(mimePreview.hasUnsubscribeHeader)}
-                  </span>
-                </div>
-                <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono overflow-x-auto whitespace-pre-wrap text-slate-300">
-                  {mimePreview.rawRfc822}
-                </pre>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* SUPPRESSIONS, BOUNCES & WEBHOOKS */}
-        {tab === "suppressions" && (
-          <div className="space-y-6">
-            <h2 className="text-2xl font-bold">{t.nav.suppressions}</h2>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="w-4 h-4 text-amber-400" /> Simulate Inbound DSN Bounce /
-                FBL (Port 25 Parser)
-              </div>
-              <textarea
-                rows={4}
-                value={rawBounce}
-                onChange={(e) => setRawBounce(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs font-mono"
-              />
-              <button
-                onClick={handleSimulateBounce}
-                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-medium"
-              >
-                Ingest Bounce &amp; Auto-Suppress
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-                <h3 className="font-semibold">Suppression List ({suppressions.length})</h3>
-                {suppressions.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                  >
-                    <div>
-                      <div className="font-mono font-semibold">{s.email}</div>
-                      <div className="text-slate-400">
-                        {s.reason} · {s.detail}
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => api.deleteSuppression(s.id).then(loadAll).catch(showErr)}
-                      className="text-rose-400 hover:text-rose-300"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-                <div className="flex items-center gap-2 font-semibold">
-                  <Webhook className="w-4 h-4 text-sky-400" /> Webhooks ({webhooks.length})
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={newWebhookUrl}
-                    onChange={(e) => setNewWebhookUrl(e.target.value)}
-                    placeholder="https://your-app.com/webhooks/smtpilot"
-                    className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono"
-                  />
-                  <button
-                    onClick={handleCreateWebhook}
-                    className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-medium"
-                  >
-                    Add
-                  </button>
-                </div>
-                {inboundEvents.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                  >
-                    <span className="font-semibold text-amber-300">{ev.eventType}</span> ·{" "}
-                    <span className="font-mono">{ev.recipientEmail}</span>
-                    <div className="text-slate-400 mt-0.5">{ev.diagnosticCode}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-      </main>
-    </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  tone
-}: {
-  label: string;
-  value: string | number;
-  tone: "emerald" | "rose" | "sky" | "amber" | "slate";
-}) {
-  const colors = {
-    emerald: "border-emerald-500/30 text-emerald-300",
-    rose: "border-rose-500/30 text-rose-300",
-    sky: "border-sky-500/30 text-sky-300",
-    amber: "border-amber-500/30 text-amber-300",
-    slate: "border-slate-700 text-slate-200"
-  }[tone];
-
-  return (
-    <div className={`bg-slate-900 border ${colors} rounded-2xl p-4`}>
-      <div className="text-xs text-slate-400">{label}</div>
-      <div className="text-2xl font-bold mt-1">{value}</div>
-    </div>
+    <LandingPage
+      lang={lang}
+      onToggleLang={toggleLang}
+      theme={theme}
+      onToggleTheme={toggleTheme}
+      isAuthenticated={Boolean(user)}
+      onNavigateLogin={() => navigate("/login")}
+      onNavigateDashboard={() => navigate("/dashboard")}
+    />
   );
 }

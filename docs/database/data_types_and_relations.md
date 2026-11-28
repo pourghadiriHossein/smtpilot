@@ -5,16 +5,14 @@
 
 ---
 
-### 🔗 روابط و قوانین تداخل حذف (`409 Conflict` Dependency Guard)
+### 🔗 روابط جداول و سیاست حذف نرم (`Soft Delete`)
 
-بر اساس قانون سخت‌گیرانه **DELETE Dependency Conflict Check**، هیچ رکوردی در صورت داشتن وابستگی فعال (`deleted_at IS NULL`) قابل حذف نیست و اندپوینت `DELETE` باید `HTTP 409 Conflict` با لیست `data.dependentTables` برگرداند:
+تمام جداول از حذف نرم (`deleted_at`) پشتیبانی می‌کنند. تمام اندپوینت‌های `DELETE` به صورت مستقیم رکورد را Soft Delete می‌کنند (`deleted_at` و `updated_at` مقداردهی می‌شوند) و هیچ بررسی تداخل وابستگی یا خطای `409` روی `DELETE` انجام نمی‌شود.
 
-| جدول والد | جداول وابسته بررسی‌شده هنگام `DELETE` |
-| :--- | :--- |
-| `tenants` | `sending_domains`, `api_keys`, `email_messages`, `suppressions`, `webhook_endpoints` |
-| `ip_pools` | `sending_ips`, `sending_domains` |
-| `sending_domains` | `email_messages` |
-| `sending_ips` | `email_messages` |
+روابط کلید خارجی (`FK`) بین جداول:
+- `tenants` ← `api_keys`، `sending_domains`، `email_messages`، `suppressions`، `webhook_endpoints`، `inbound_events`
+- `ip_pools` ← `sending_ips`، `sending_domains`
+- `sending_domains` / `sending_ips` ← `email_messages`
 
 ---
 
@@ -111,6 +109,14 @@
 - **`suppressions`**: `id (uuid)`, `tenant_id (uuid, fk -> tenants)`, `email (varchar(255))`, `reason (varchar(40))`, `detail (text, nullable)`, `created_at`, `updated_at`, `deleted_at`.
 - **`webhook_endpoints`**: `id (uuid)`, `tenant_id (uuid, fk -> tenants)`, `url (text)`, `events (text[])`, `secret (varchar(128))`, `is_active (bool)`, `created_at`, `updated_at`, `deleted_at`.
 - **`inbound_events`**: `id (uuid)`, `tenant_id (uuid, nullable, fk -> tenants)`, `event_type (varchar(40))`, `sender_email (varchar(255))`, `recipient_email (varchar(255))`, `diagnostic_code (text, nullable)`, `raw_summary (text, nullable)`, `created_at`, `updated_at`, `deleted_at`.
+- **`endpoints`**: `id (uuid, pk)`, `method (varchar(16))`, `service (varchar(32), check in ('ags','mail'))`, `path (varchar(255))`, `need_authentication (bool)`, `need_authorization (bool)`, `created_at (timestamptz)`, `updated_at (timestamptz)`, `deleted_at (timestamptz, nullable)` — با ایندکس یکتای جزئی `uq_endpoints_method_path_active ON (method, path) WHERE deleted_at IS NULL`، `idx_endpoints_service` و محدودیت‌های `chk_endpoints_method` و `chk_endpoints_auth_consistency`.
+- **`permissions`**: `id (uuid, pk)`, `key (varchar(150))`, `title (varchar(200))`, `created_at (timestamptz)`, `updated_at (timestamptz)`, `deleted_at (timestamptz, nullable)` — با ایندکس یکتای جزئی `uq_permissions_key_active ON (key) WHERE deleted_at IS NULL`.
+- **`endpoint_permission`**: `endpoint_id (uuid, fk -> endpoints on delete cascade)`, `permission_id (uuid, fk -> permissions on delete cascade)` — کلید اصلی ترکیبی `PRIMARY KEY (endpoint_id, permission_id)` و ایندکس `idx_endpoint_permission_permission_id`.
+- **`users`**: `id (uuid, pk)`, `username (varchar(150), nullable)`, `email (varchar(255), nullable)`, `country_code (varchar(16), nullable)`, `phone (varchar(32), nullable)`, `password (varchar(255))`, `status (varchar(32), check in ('active','inactive'))`, `email_verify_at (timestamptz, nullable)`, `phone_verify_at (timestamptz, nullable)`, `created_at`, `updated_at`, `deleted_at` — ایندکس‌های یکتای جزئی روی `username`، `email` و `phone` برای `deleted_at IS NULL`.
+- **`roles`**: `id (uuid, pk)`, `key (varchar(150))`, `title (varchar(200))`, `created_at`, `updated_at`, `deleted_at` — ایندکس یکتای جزئی `uq_roles_key_active ON (key) WHERE deleted_at IS NULL`.
+- **`role_user`**: `role_id (uuid, fk -> roles on delete cascade)`, `user_id (uuid, fk -> users on delete cascade)` — `PRIMARY KEY (role_id, user_id)` و `idx_role_user_user_id`.
+- **`permission_user`**: `permission_id (uuid, fk -> permissions on delete cascade)`, `user_id (uuid, fk -> users on delete cascade)` — `PRIMARY KEY (permission_id, user_id)` و `idx_permission_user_user_id`.
+- **`permission_role`**: `permission_id (uuid, fk -> permissions on delete cascade)`, `role_id (uuid, fk -> roles on delete cascade)` — `PRIMARY KEY (permission_id, role_id)` و `idx_permission_role_role_id`.
 
 ---
 

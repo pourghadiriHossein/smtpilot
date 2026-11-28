@@ -6,32 +6,21 @@ use uuid::Uuid;
 
 use smtpilot_domain::{
     apply_nullable, apply_required, validate_not_null_when_specified, AppError, DnsInspector,
-    EmailMessageRepository, IpPool, IpPoolRepository, IpReputationReport, IpStatus,
-    SendingDomainRepository, SendingIp, SendingIpRepository, TrashFilter,
+    IpPool, IpPoolRepository, IpReputationReport, IpStatus, SendingIp, SendingIpRepository,
+    TrashFilter,
 };
 
 use crate::dtos::{
     CreateIpPoolDto, CreateSendingIpDto, ScanSubnetDto, UpdateIpPoolDto, UpdateSendingIpDto,
 };
-use crate::guards::DeletionDependencyGuard;
 
 pub struct IpPoolService {
     pools: Arc<dyn IpPoolRepository>,
-    ips: Arc<dyn SendingIpRepository>,
-    domains: Arc<dyn SendingDomainRepository>,
 }
 
 impl IpPoolService {
-    pub fn new(
-        pools: Arc<dyn IpPoolRepository>,
-        ips: Arc<dyn SendingIpRepository>,
-        domains: Arc<dyn SendingDomainRepository>,
-    ) -> Self {
-        Self {
-            pools,
-            ips,
-            domains,
-        }
+    pub fn new(pools: Arc<dyn IpPoolRepository>) -> Self {
+        Self { pools }
     }
 
     pub async fn list(&self, trash: TrashFilter) -> Result<Vec<IpPool>, AppError> {
@@ -111,15 +100,9 @@ impl IpPoolService {
         self.pools.save(pool).await
     }
 
+    /// Soft-deletes the record (no dependency check).
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         let mut pool = self.get(id).await?;
-        let ip_count = self.ips.count_active_by_pool(id).await?;
-        let domain_count = self.domains.count_active_by_pool(id).await?;
-        DeletionDependencyGuard::throw_if_has_dependencies(vec![
-            ("sending_ips", ip_count),
-            ("sending_domains", domain_count),
-        ])?;
-
         let now = Utc::now();
         pool.deleted_at = Some(now);
         pool.updated_at = now;
@@ -131,7 +114,6 @@ impl IpPoolService {
 pub struct SendingIpService {
     ips: Arc<dyn SendingIpRepository>,
     pools: Arc<dyn IpPoolRepository>,
-    messages: Arc<dyn EmailMessageRepository>,
     dns: Arc<dyn DnsInspector>,
 }
 
@@ -139,15 +121,9 @@ impl SendingIpService {
     pub fn new(
         ips: Arc<dyn SendingIpRepository>,
         pools: Arc<dyn IpPoolRepository>,
-        messages: Arc<dyn EmailMessageRepository>,
         dns: Arc<dyn DnsInspector>,
     ) -> Self {
-        Self {
-            ips,
-            pools,
-            messages,
-            dns,
-        }
+        Self { ips, pools, dns }
     }
 
     pub async fn list(&self, ip_pool_id: Option<Uuid>, trash: TrashFilter) -> Result<Vec<SendingIp>, AppError> {
@@ -261,11 +237,9 @@ impl SendingIpService {
         self.ips.save(ip).await
     }
 
+    /// Soft-deletes the record (no dependency check).
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         let mut ip = self.get(id).await?;
-        let msg_count = self.messages.count_active_by_ip(id).await?;
-        DeletionDependencyGuard::throw_if_has_dependencies(vec![("email_messages", msg_count)])?;
-
         let now = Utc::now();
         ip.deleted_at = Some(now);
         ip.updated_at = now;

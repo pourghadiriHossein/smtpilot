@@ -1,6 +1,8 @@
 import type {
   ApiKey,
   ApiResponse,
+  AuthResponse,
+  AuthUser,
   DashboardStats,
   EmailMessage,
   InboundEvent,
@@ -16,14 +18,38 @@ import type {
 } from "../types/api";
 
 const BASE = "/api/v1";
+const TOKEN_STORAGE_KEY = "smtpilot_token";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function getStoredToken(): string | null {
+  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredToken();
   const res = await fetch(`${BASE}${path}`, {
+    ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {})
-    },
-    ...init
+    }
   });
 
   if (res.status === 204) {
@@ -32,16 +58,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   const json = await res.json();
   if (!res.ok) {
-    const depTables = json?.data?.dependentTables as string[] | undefined;
-    const detail = depTables?.length
-      ? `${json.message} (${depTables.join(", ")})`
-      : json?.message || "Request failed";
-    throw new Error(detail);
+    throw new ApiError(res.status, json?.message || "Request failed");
   }
   return json.data as T;
 }
 
 export const api = {
+  login: (username: string, password: string) =>
+    request<AuthResponse>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password })
+    }),
+
+  forgotPassword: (email: string) =>
+    request<{ email: string }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email })
+    }),
+
+  me: () => request<{ user: AuthUser }>("/auth/me"),
+
   getStats: () => request<{ stats: DashboardStats }>("/dashboard/stats"),
 
   listTenants: () =>

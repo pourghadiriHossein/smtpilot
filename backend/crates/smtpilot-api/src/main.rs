@@ -1,7 +1,43 @@
-use smtpilot_api::{build_router, state::AppState};
+use smtpilot_api::{
+    build_router,
+    cli::{load_dotenv, parse_args, run_db_command, run_extract_registries, usage_text, CliCommand},
+    state::AppState,
+};
 
 #[tokio::main]
 async fn main() {
+    load_dotenv();
+
+    let cmd = match parse_args(std::env::args()) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("{}", err);
+            std::process::exit(2);
+        }
+    };
+
+    match cmd {
+        CliCommand::Help => {
+            println!("{}", usage_text());
+            return;
+        }
+        CliCommand::ExtractRegistries { output_dir } => {
+            if let Err(err) = run_extract_registries(output_dir) {
+                eprintln!("Error: {}", err);
+                std::process::exit(1);
+            }
+            return;
+        }
+        CliCommand::Migrate | CliCommand::MigrateFresh { .. } | CliCommand::Seed => {
+            if let Err(err) = run_db_command(cmd).await {
+                eprintln!("Error: {}", err);
+                std::process::exit(1);
+            }
+            return;
+        }
+        CliCommand::Serve => {}
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             std::env::var("RUST_LOG").unwrap_or_else(|_| "smtpilot_api=info,tower_http=info".into()),

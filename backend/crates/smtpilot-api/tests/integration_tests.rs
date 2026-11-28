@@ -12,11 +12,13 @@ use smtpilot_api::{
     state::{Adapters, AppState, Repositories},
 };
 use smtpilot_domain::{
-    DnsInspector, DomainDnsReport, IpReputationReport, SendingIp,
+    AppError, AuthenticatedSubject, DnsInspector, DomainDnsReport, IpReputationReport, SendingIp,
+    TokenAuthenticator,
 };
 use smtpilot_infrastructure::{
-    DryRunOrSmtpTransport, InMemoryStore, PgStore, RsaDkimSigner, StalwartBounceParser,
-    StalwartMimeComposer,
+    Argon2PasswordHasher, BearerStubAuthenticator, DryRunOrSmtpTransport, Hs256TokenService,
+    InMemoryStore, JwtTokenAuthenticator, PgStore, RsaDkimSigner, StalwartBounceParser,
+    StalwartMimeComposer, SubjectPermissionAuthorizer,
 };
 
 struct MockDnsInspector;
@@ -57,6 +59,29 @@ fn test_adapters() -> Adapters {
         composer: Arc::new(StalwartMimeComposer),
         transport: Arc::new(DryRunOrSmtpTransport::dry_run()),
         parser: Arc::new(StalwartBounceParser),
+        authenticator: Arc::new(BearerStubAuthenticator),
+        authorizer: Arc::new(SubjectPermissionAuthorizer),
+        password_hasher: Arc::new(Argon2PasswordHasher),
+        token_service: Arc::new(Hs256TokenService::from_env()),
+    }
+}
+
+struct DashboardOnlyAuthenticator;
+
+#[async_trait]
+impl TokenAuthenticator for DashboardOnlyAuthenticator {
+    async fn authenticate(
+        &self,
+        authorization_header: Option<&str>,
+    ) -> Result<AuthenticatedSubject, AppError> {
+        let _ = authorization_header
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| AppError::Unauthorized("Missing token.".to_string()))?;
+        Ok(AuthenticatedSubject {
+            subject_id: "limited-user".to_string(),
+            permissions: vec!["dashboard.read".to_string()],
+        })
     }
 }
 
@@ -78,6 +103,10 @@ fn replace_db_name(admin_url: &str, new_db: &str) -> String {
 async fn test_apps() -> Vec<(&'static str, axum::Router)> {
     let mem_store = Arc::new(InMemoryStore::seeded());
     let mem_state = AppState::from_parts(Repositories::from_store(mem_store), test_adapters());
+    mem_state
+        .sync_registered_endpoints()
+        .await
+        .expect("Failed to sync memory endpoint registry");
     let mut apps = vec![("memory", build_router(mem_state))];
 
     if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
@@ -109,6 +138,10 @@ async fn test_apps() -> Vec<(&'static str, axum::Router)> {
 
             let pg_state =
                 AppState::from_parts(Repositories::from_store(Arc::new(pg_store)), test_adapters());
+            pg_state
+                .sync_registered_endpoints()
+                .await
+                .expect("Failed to sync postgres endpoint registry");
             apps.push(("postgres", build_router(pg_state)));
         }
     }
@@ -116,16 +149,20 @@ async fn test_apps() -> Vec<(&'static str, axum::Router)> {
     apps
 }
 
-async fn send_req(
+async fn send_req_with_auth(
     app: &axum::Router,
     method: &str,
     uri: &str,
     body: Option<Value>,
+    auth_header: Option<&str>,
 ) -> (StatusCode, Value) {
-    let builder = Request::builder()
+    let mut builder = Request::builder()
         .method(method)
         .uri(uri)
         .header("content-type", "application/json");
+    if let Some(auth) = auth_header {
+        builder = builder.header("authorization", auth);
+    }
     let req = match body {
         Some(b) => builder.body(Body::from(b.to_string())).unwrap(),
         None => builder.body(Body::empty()).unwrap(),
@@ -141,6 +178,15 @@ async fn send_req(
         serde_json::from_slice(&bytes).unwrap()
     };
     (status, json_val)
+}
+
+async fn send_req(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    send_req_with_auth(app, method, uri, body, Some("Bearer test-token")).await
 }
 
 #[tokio::test]
@@ -201,14 +247,14 @@ async fn patch_tri_state_validation_and_noop_updated_at() {
 }
 
 #[tokio::test]
-async fn delete_with_active_dependencies_returns_409_conflict() {
+async fn delete_seeded_tenant_with_children_soft_deletes() {
     for (backend, app) in test_apps().await {
         eprintln!("running against {backend}");
 
         let (_, list) = send_req(&app, "GET", "/api/v1/tenants", None).await;
         let seeded_tenant_id = list["data"]["tenants"][0]["id"].as_str().unwrap();
 
-        let (status, body) = send_req(
+        let (status, _) = send_req(
             &app,
             "DELETE",
             &format!("/api/v1/tenants/{}", seeded_tenant_id),
@@ -217,11 +263,42 @@ async fn delete_with_active_dependencies_returns_409_conflict() {
         .await;
         assert_eq!(
             status,
-            StatusCode::CONFLICT,
+            StatusCode::NO_CONTENT,
             "[{backend}] delete seeded tenant"
         );
-        let deps = body["data"]["dependentTables"].as_array().unwrap();
-        assert!(!deps.is_empty(), "[{backend}] dependentTables non-empty");
+
+        let (status, _) = send_req(
+            &app,
+            "DELETE",
+            &format!("/api/v1/tenants/{}", seeded_tenant_id),
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "[{backend}] second delete seeded tenant returns 404"
+        );
+
+        let (_, active_list) = send_req(&app, "GET", "/api/v1/tenants", None).await;
+        assert!(
+            !active_list["data"]["tenants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["id"] == seeded_tenant_id),
+            "[{backend}] deleted tenant absent from active list"
+        );
+
+        let (_, trash_list) = send_req(&app, "GET", "/api/v1/tenants?trash=true", None).await;
+        assert!(
+            trash_list["data"]["tenants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["id"] == seeded_tenant_id),
+            "[{backend}] deleted tenant present in trash"
+        );
     }
 }
 
@@ -355,7 +432,7 @@ async fn reputation_check_trips_circuit_breaker_for_blacklisted_ip() {
 }
 
 #[tokio::test]
-async fn delete_ip_pools_conflict_409_and_clean_204() {
+async fn delete_ip_pools_soft_deletes() {
     for (backend, app) in test_apps().await {
         eprintln!("running against {backend}");
 
@@ -368,19 +445,16 @@ async fn delete_ip_pools_conflict_409_and_clean_204() {
             .unwrap();
         let tx_pool_id = tx_pool["id"].as_str().unwrap();
 
-        let (status, body) =
+        let (status, _) =
             send_req(&app, "DELETE", &format!("/api/v1/ip-pools/{}", tx_pool_id), None).await;
-        assert_eq!(status, StatusCode::CONFLICT, "[{backend}] ip-pool 409");
-        let deps: Vec<&str> = body["data"]["dependentTables"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect();
-        assert!(deps.contains(&"sending_ips"), "[{backend}] deps contain sending_ips");
-        assert!(
-            deps.contains(&"sending_domains"),
-            "[{backend}] deps contain sending_domains"
+        assert_eq!(status, StatusCode::NO_CONTENT, "[{backend}] delete seeded ip-pool");
+
+        let (status, _) =
+            send_req(&app, "DELETE", &format!("/api/v1/ip-pools/{}", tx_pool_id), None).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "[{backend}] second delete seeded ip-pool returns 404"
         );
 
         let (status, created) = send_req(
@@ -408,7 +482,7 @@ async fn delete_ip_pools_conflict_409_and_clean_204() {
 }
 
 #[tokio::test]
-async fn delete_sending_ips_conflict_409_and_clean_204() {
+async fn delete_sending_ips_soft_deletes() {
     for (backend, app) in test_apps().await {
         eprintln!("running against {backend}");
 
@@ -421,18 +495,30 @@ async fn delete_sending_ips_conflict_409_and_clean_204() {
             .unwrap();
         let seeded_ip_id = seeded_ip["id"].as_str().unwrap();
 
-        let (status, body) = send_req(
+        let (status, _) = send_req(
             &app,
             "DELETE",
             &format!("/api/v1/sending-ips/{}", seeded_ip_id),
             None,
         )
         .await;
-        assert_eq!(status, StatusCode::CONFLICT, "[{backend}] sending-ip 409");
         assert_eq!(
-            body["data"]["dependentTables"],
-            json!(["email_messages"]),
-            "[{backend}] sending-ip dependentTables"
+            status,
+            StatusCode::NO_CONTENT,
+            "[{backend}] delete seeded sending-ip"
+        );
+
+        let (status, _) = send_req(
+            &app,
+            "DELETE",
+            &format!("/api/v1/sending-ips/{}", seeded_ip_id),
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "[{backend}] second delete seeded sending-ip returns 404"
         );
 
         let (_, pools) = send_req(&app, "GET", "/api/v1/ip-pools", None).await;
@@ -475,7 +561,7 @@ async fn delete_sending_ips_conflict_409_and_clean_204() {
 }
 
 #[tokio::test]
-async fn delete_sending_domains_conflict_409_and_clean_204() {
+async fn delete_sending_domains_soft_deletes() {
     for (backend, app) in test_apps().await {
         eprintln!("running against {backend}");
 
@@ -488,18 +574,30 @@ async fn delete_sending_domains_conflict_409_and_clean_204() {
             .unwrap();
         let seeded_dom_id = seeded_dom["id"].as_str().unwrap();
 
-        let (status, body) = send_req(
+        let (status, _) = send_req(
             &app,
             "DELETE",
             &format!("/api/v1/sending-domains/{}", seeded_dom_id),
             None,
         )
         .await;
-        assert_eq!(status, StatusCode::CONFLICT, "[{backend}] domain 409");
         assert_eq!(
-            body["data"]["dependentTables"],
-            json!(["email_messages"]),
-            "[{backend}] domain dependentTables"
+            status,
+            StatusCode::NO_CONTENT,
+            "[{backend}] delete seeded domain"
+        );
+
+        let (status, _) = send_req(
+            &app,
+            "DELETE",
+            &format!("/api/v1/sending-domains/{}", seeded_dom_id),
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "[{backend}] second delete seeded domain returns 404"
         );
 
         let (_, tenants) = send_req(&app, "GET", "/api/v1/tenants", None).await;
@@ -717,5 +815,463 @@ async fn duplicate_ip_pool_name_and_suppression_return_422() {
             err["errors"]["email"].is_array(),
             "[{backend}] suppression email error"
         );
+    }
+}
+
+#[tokio::test]
+async fn endpoint_guard_404_401_403_and_regex_matching() {
+    for (backend, app) in test_apps().await {
+        eprintln!("running against {backend}");
+
+        // 1. Unknown route -> 404 from middleware
+        let (status, _) = send_req(&app, "GET", "/api/v1/does-not-exist", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "[{backend}] unknown route 404");
+
+        // 2. Public route without token -> 200 OK
+        let (status, _) = send_req_with_auth(&app, "GET", "/api/v1/health", None, None).await;
+        assert_eq!(status, StatusCode::OK, "[{backend}] public health 200");
+
+        // 3. Protected route without token -> 401 Unauthorized
+        let (status, _) = send_req_with_auth(&app, "GET", "/api/v1/tenants", None, None).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "[{backend}] protected route without token 401"
+        );
+
+        // 4. Dynamic regex route with {id} -> 200 OK
+        let (_, tenants) = send_req(&app, "GET", "/api/v1/tenants", None).await;
+        let tenant_id = tenants["data"]["tenants"][0]["id"].as_str().unwrap();
+        let (status, _) =
+            send_req(&app, "GET", &format!("/api/v1/tenants/{}", tenant_id), None).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "[{backend}] dynamic regex route matches"
+        );
+    }
+
+    // 5. Authorization check (403 vs 200) with limited permissions
+    let limited_store = Arc::new(InMemoryStore::seeded());
+    let mut adapters = test_adapters();
+    adapters.authenticator = Arc::new(DashboardOnlyAuthenticator);
+    let limited_state = AppState::from_parts(Repositories::from_store(limited_store), adapters);
+    limited_state.sync_registered_endpoints().await.unwrap();
+    let limited_app = build_router(limited_state);
+
+    let (status, _) = send_req(&limited_app, "GET", "/api/v1/dashboard/stats", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send_req(&limited_app, "GET", "/api/v1/tenants", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn registry_sync_populates_tables_and_resyncs_cleanly() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let mem_state = AppState::from_parts(Repositories::from_store(mem_store), test_adapters());
+    mem_state.sync_registered_endpoints().await.unwrap();
+    mem_state.sync_registered_endpoints().await.unwrap();
+
+    let items = mem_state
+        .endpoint_registry
+        .list_endpoints_with_permissions()
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 44);
+    let tenant_show = items
+        .iter()
+        .find(|i| i.endpoint.method == "get" && i.endpoint.path == "^api/v1/tenants/[^/]+$")
+        .expect("Expected regex path for tenants/{id}");
+    assert_eq!(tenant_show.permissions, vec!["tenants.read".to_string()]);
+}
+
+#[tokio::test]
+async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
+    let dir = smtpilot_api::registry::default_registries_dir();
+
+    // 1. Memory backend: create with both username & email, then re-run with only email or only username
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let mem_state = AppState::from_parts(Repositories::from_store(mem_store), test_adapters());
+    mem_state.sync_registered_endpoints().await.unwrap();
+
+    let first = mem_state
+        .bootstrap_ags_access(
+            &dir,
+            Some("superadmin".to_string()),
+            Some("admin@smtpilot.local".to_string()),
+            Some("Admin@123456".to_string()),
+        )
+        .await
+        .unwrap()
+        .expect("bootstrap result");
+    assert!(first.created, "[memory] first bootstrap creates admin");
+    assert_eq!(first.assigned_permissions_count, 40);
+
+    let second = mem_state
+        .bootstrap_ags_access(
+            &dir,
+            None,
+            Some("admin@smtpilot.local".to_string()),
+            Some("Admin@123456".to_string()),
+        )
+        .await
+        .unwrap()
+        .expect("bootstrap result");
+    assert!(!second.created, "[memory] ignores duplicate by email");
+    assert_eq!(second.user_id, first.user_id);
+    assert_eq!(second.assigned_permissions_count, 40);
+
+    let third = mem_state
+        .bootstrap_ags_access(
+            &dir,
+            Some("superadmin".to_string()),
+            None,
+            Some("Admin@123456".to_string()),
+        )
+        .await
+        .unwrap()
+        .expect("bootstrap result");
+    assert!(!third.created, "[memory] ignores duplicate by username");
+    assert_eq!(third.user_id, first.user_id);
+
+    // 2. Email-only bootstrap on fresh store
+    let mem_email_only = Arc::new(InMemoryStore::seeded());
+    let email_state = AppState::from_parts(Repositories::from_store(mem_email_only), test_adapters());
+    email_state.sync_registered_endpoints().await.unwrap();
+    let created_email_only = email_state
+        .bootstrap_ags_access(
+            &dir,
+            None,
+            Some("only-email@smtpilot.local".to_string()),
+            Some("Admin@123456".to_string()),
+        )
+        .await
+        .unwrap()
+        .expect("bootstrap result");
+    assert!(created_email_only.created);
+    assert_eq!(created_email_only.assigned_permissions_count, 40);
+
+    // 3. Postgres backend when TEST_DATABASE_URL is set
+    if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
+        if !admin_url.trim().is_empty() {
+            let db_name = format!("smtpilot_test_{}", Uuid::new_v4().simple());
+            let admin_pool = PgPoolOptions::new()
+                .max_connections(2)
+                .connect(&admin_url)
+                .await
+                .expect("connect TEST_DATABASE_URL");
+            sqlx::query(&format!(r#"CREATE DATABASE "{}""#, db_name))
+                .execute(&admin_pool)
+                .await
+                .expect("create isolated test db");
+            admin_pool.close().await;
+
+            let test_url = replace_db_name(&admin_url, &db_name);
+            let pg_store = PgStore::connect(&test_url, 5).await.unwrap();
+            pg_store.run_migrations().await.unwrap();
+
+            let pg_state =
+                AppState::from_parts(Repositories::from_store(Arc::new(pg_store)), test_adapters());
+            pg_state.sync_registered_endpoints().await.unwrap();
+
+            let pg_first = pg_state
+                .bootstrap_ags_access(
+                    &dir,
+                    Some("superadmin".to_string()),
+                    Some("admin@smtpilot.local".to_string()),
+                    Some("Admin@123456".to_string()),
+                )
+                .await
+                .unwrap()
+                .expect("pg bootstrap");
+            assert!(pg_first.created, "[postgres] first bootstrap creates admin");
+            assert_eq!(pg_first.assigned_permissions_count, 40);
+
+            let pg_second = pg_state
+                .bootstrap_ags_access(
+                    &dir,
+                    None,
+                    Some("admin@smtpilot.local".to_string()),
+                    Some("Admin@123456".to_string()),
+                )
+                .await
+                .unwrap()
+                .expect("pg bootstrap");
+            assert!(!pg_second.created, "[postgres] ignores duplicate by email");
+            assert_eq!(pg_second.user_id, pg_first.user_id);
+            assert_eq!(pg_second.assigned_permissions_count, 40);
+        }
+    }
+}
+
+#[tokio::test]
+async fn result_builder_select_shaping_and_pg_query_builder_and_pgbouncer_mode() {
+    for (backend, app) in test_apps().await {
+        eprintln!("running against {backend}");
+
+        let (status, shaped) =
+            send_req(&app, "GET", "/api/v1/tenants?select=id,slug", None).await;
+        assert_eq!(status, StatusCode::OK, "[{backend}] select=id,slug");
+        let first = shaped["data"]["tenants"][0].as_object().unwrap();
+        assert!(first.contains_key("id"), "[{backend}] has id");
+        assert!(first.contains_key("slug"), "[{backend}] has slug");
+        assert!(!first.contains_key("dailyQuota"), "[{backend}] omits dailyQuota");
+        assert!(shaped["data"]["meta"]["total"].is_number(), "[{backend}] preserves meta");
+
+        let (status, excluded) =
+            send_req(&app, "GET", "/api/v1/tenants?select=-dailyQuota", None).await;
+        assert_eq!(status, StatusCode::OK, "[{backend}] select=-dailyQuota");
+        let first_ex = excluded["data"]["tenants"][0].as_object().unwrap();
+        assert!(!first_ex.contains_key("dailyQuota"));
+        assert!(first_ex.contains_key("slug"));
+    }
+
+    if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
+        if !admin_url.trim().is_empty() {
+            let db_name = format!("smtpilot_test_{}", Uuid::new_v4().simple());
+            let admin_pool = PgPoolOptions::new()
+                .max_connections(2)
+                .connect(&admin_url)
+                .await
+                .unwrap();
+            sqlx::query(&format!(r#"CREATE DATABASE "{}""#, db_name))
+                .execute(&admin_pool)
+                .await
+                .unwrap();
+            admin_pool.close().await;
+
+            let test_url = replace_db_name(&admin_url, &db_name);
+            let mut pg_cfg = smtpilot_infrastructure::PgConnectionConfig::with_url(&test_url, 4);
+            pg_cfg.pgbouncer_mode = true;
+            PgStore::run_migrations_with_config(&pg_cfg).await.unwrap();
+            let pg_store = PgStore::connect_with_config(&pg_cfg).await.unwrap();
+            pg_store.seed_demo_data_if_empty().await.unwrap();
+
+            let allowed = [
+                smtpilot_domain::AllowedField {
+                    api_name: "id",
+                    db_column: "id",
+                    field_type: smtpilot_domain::FieldType::Uuid,
+                },
+                smtpilot_domain::AllowedField {
+                    api_name: "name",
+                    db_column: "name",
+                    field_type: smtpilot_domain::FieldType::String,
+                },
+                smtpilot_domain::AllowedField {
+                    api_name: "dailyQuota",
+                    db_column: "daily_quota",
+                    field_type: smtpilot_domain::FieldType::Int,
+                },
+                smtpilot_domain::AllowedField {
+                    api_name: "createdAt",
+                    db_column: "created_at",
+                    field_type: smtpilot_domain::FieldType::DateTime,
+                },
+            ];
+
+            let mut params = std::collections::HashMap::new();
+            params.insert("filter[name]".to_string(), "ICOT".to_string());
+            params.insert("filter[dailyQuota]".to_string(), ">=1000".to_string());
+            params.insert("sort".to_string(), "-dailyQuota".to_string());
+            let opts = smtpilot_domain::JsonApiQueryOptions::from_raw(&params);
+            let filters = smtpilot_domain::parse_filters(&opts.filter, &allowed);
+            let sorts = smtpilot_domain::parse_sort(opts.sort.as_deref(), &allowed);
+
+            let mut qb = sqlx::QueryBuilder::new("SELECT slug FROM tenants WHERE ");
+            smtpilot_infrastructure::postgres::query_builder::apply_trash_filter(&mut qb, opts.trash);
+            smtpilot_infrastructure::postgres::query_builder::apply_filters(
+                &mut qb, &filters, &allowed,
+            )
+            .unwrap();
+            smtpilot_infrastructure::postgres::query_builder::apply_sort(&mut qb, &sorts);
+            smtpilot_infrastructure::postgres::query_builder::apply_pagination(
+                &mut qb,
+                opts.page_number,
+                opts.page_size,
+            );
+
+            let slugs: Vec<String> = qb.build_query_scalar().fetch_all(pg_store.pool()).await.unwrap();
+            assert_eq!(slugs, vec!["icot-core".to_string()]);
+        }
+    }
+}
+
+async fn verify_one_click_auth_for_state(backend: &str, state: AppState) {
+    state.sync_registered_endpoints().await.unwrap();
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../registries");
+    state
+        .bootstrap_ags_access(
+            &dir,
+            Some("superadmin".to_string()),
+            Some("admin@smtpilot.local".to_string()),
+            Some("Admin@123456".to_string()),
+        )
+        .await
+        .unwrap();
+
+    let app = build_router(state);
+
+    // 1. One-click register with email
+    let (status, reg_email) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "Customer@Example.com", "password": "SecretPassword1" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] register by email");
+    assert_eq!(reg_email["data"]["isNewUser"], true);
+    assert_eq!(reg_email["data"]["user"]["email"], "customer@example.com");
+    assert!(reg_email["data"]["user"]["username"].is_null());
+    assert!(reg_email["data"]["user"]["emailVerifyAt"].is_null());
+    assert!(reg_email["data"]["user"]["phoneVerifyAt"].is_null());
+    assert_eq!(reg_email["data"]["user"]["roles"], json!(["user"]));
+    let user_token = reg_email["data"]["token"].as_str().unwrap().to_string();
+
+    // 2. GET /api/v1/auth/me with user token succeeds
+    let auth_header = format!("Bearer {}", user_token);
+    let (status, me_body) =
+        send_req_with_auth(&app, "GET", "/api/v1/auth/me", None, Some(&auth_header)).await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] auth/me");
+    assert_eq!(me_body["data"]["user"]["email"], "customer@example.com");
+
+    // 3. Regular user cannot access admin dashboard stats -> 403
+    let (status, _) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/dashboard/stats",
+        None,
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "[{backend}] user 403 on admin stats");
+
+    // 4. Existing email with wrong password -> 401
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "customer@example.com", "password": "WrongPassword!" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "[{backend}] wrong password");
+
+    // 5. Existing email with correct password -> 200 & isNewUser = false
+    let (status, login_email) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "customer@example.com", "password": "SecretPassword1" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] login existing email");
+    assert_eq!(login_email["data"]["isNewUser"], false);
+
+    // 6. One-click register with non-email username -> username populated, email null
+    let (status, reg_user) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "alice_sender", "password": "SecretPassword1" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] register by username");
+    assert_eq!(reg_user["data"]["isNewUser"], true);
+    assert_eq!(reg_user["data"]["user"]["username"], "alice_sender");
+    assert!(reg_user["data"]["user"]["email"].is_null());
+
+    // 7. Bootstrapped superAdmin login -> roles has superAdmin and can access dashboard stats
+    let (status, admin_login) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "superadmin", "password": "Admin@123456" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] superAdmin login");
+    let roles = admin_login["data"]["user"]["roles"].as_array().unwrap();
+    assert!(roles.iter().any(|r| r == "superAdmin"));
+    let admin_token = admin_login["data"]["token"].as_str().unwrap();
+    let admin_header = format!("Bearer {}", admin_token);
+    let (status, _) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/dashboard/stats",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] superAdmin accesses stats");
+
+    // 8. Forgot password: invalid email -> 422, valid existing/non-existing -> 200
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/forgot-password",
+        Some(json!({ "email": "not-an-email" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] invalid email 422");
+
+    for em in ["customer@example.com", "unknown-user@example.org"] {
+        let (status, fp_body) = send_req_with_auth(
+            &app,
+            "POST",
+            "/api/v1/auth/forgot-password",
+            Some(json!({ "email": em })),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "[{backend}] forgot-password {em}");
+        assert_eq!(fp_body["data"]["email"], em);
+    }
+}
+
+#[tokio::test]
+async fn one_click_auth_forgot_password_and_me_flow() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let mem_repos = Repositories::from_store(mem_store);
+    let mut mem_adapters = test_adapters();
+    mem_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        mem_adapters.token_service.clone(),
+        mem_repos.users.clone(),
+    ));
+    let mem_state = AppState::from_parts(mem_repos, mem_adapters);
+    verify_one_click_auth_for_state("memory", mem_state).await;
+
+    if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
+        if !admin_url.trim().is_empty() {
+            let db_name = format!("smtpilot_test_{}", Uuid::new_v4().simple());
+            let admin_pool = PgPoolOptions::new()
+                .max_connections(2)
+                .connect(&admin_url)
+                .await
+                .unwrap();
+            sqlx::query(&format!(r#"CREATE DATABASE "{}""#, db_name))
+                .execute(&admin_pool)
+                .await
+                .unwrap();
+            admin_pool.close().await;
+
+            let test_url = replace_db_name(&admin_url, &db_name);
+            let pg_store = PgStore::connect(&test_url, 5).await.unwrap();
+            pg_store.run_migrations().await.unwrap();
+            let pg_repos = Repositories::from_store(Arc::new(pg_store));
+            let mut pg_adapters = test_adapters();
+            pg_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+                pg_adapters.token_service.clone(),
+                pg_repos.users.clone(),
+            ));
+            let pg_state = AppState::from_parts(pg_repos, pg_adapters);
+            verify_one_click_auth_for_state("postgres", pg_state).await;
+        }
     }
 }

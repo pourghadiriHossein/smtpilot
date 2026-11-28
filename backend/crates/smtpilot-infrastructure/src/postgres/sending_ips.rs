@@ -6,8 +6,7 @@ use uuid::Uuid;
 use smtpilot_domain::{AppError, SendingIp, SendingIpRepository, TrashFilter};
 
 use super::codec::{
-    count_to_usize, from_i32_u32, from_i32_u8, ip_status_from_db, ip_status_to_db, to_i32,
-    trash_sql,
+    from_i32_u32, from_i32_u8, ip_status_from_db, ip_status_to_db, to_i32, trash_sql,
 };
 use super::error::map_db_error;
 use super::PgStore;
@@ -111,18 +110,6 @@ impl SendingIpRepository for PgStore {
         .map_err(map_db_error)?;
 
         row.map(SendingIp::try_from).transpose()
-    }
-
-    async fn count_active_by_pool(&self, ip_pool_id: Uuid) -> Result<usize, AppError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sending_ips WHERE deleted_at IS NULL AND ip_pool_id = $1",
-        )
-        .bind(ip_pool_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_db_error)?;
-
-        count_to_usize(count)
     }
 
     async fn save(&self, ip: SendingIp) -> Result<SendingIp, AppError> {

@@ -2,8 +2,9 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::entities::{
-    ApiKey, EmailMessage, InboundEvent, IpPool, SendingDomain, SendingIp, Suppression, Tenant,
-    WebhookEndpoint,
+    AdminBootstrapInput, AdminBootstrapResult, ApiKey, EmailMessage, EndpointSyncItem,
+    EndpointWithPermissions, InboundEvent, IpPool, PermissionSyncItem, RoleSyncItem,
+    SendingDomain, SendingIp, Suppression, Tenant, User, WebhookEndpoint,
 };
 use crate::error::AppError;
 use crate::pagination::TrashFilter;
@@ -20,7 +21,6 @@ pub trait TenantRepository: Send + Sync {
 pub trait ApiKeyRepository: Send + Sync {
     async fn list_by_tenant(&self, tenant_id: Option<Uuid>, trash: TrashFilter) -> Result<Vec<ApiKey>, AppError>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<ApiKey>, AppError>;
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError>;
     async fn save(&self, key: ApiKey) -> Result<ApiKey, AppError>;
 }
 
@@ -41,7 +41,6 @@ pub trait SendingIpRepository: Send + Sync {
     ) -> Result<Vec<SendingIp>, AppError>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<SendingIp>, AppError>;
     async fn find_by_ip(&self, ip_address: &str) -> Result<Option<SendingIp>, AppError>;
-    async fn count_active_by_pool(&self, ip_pool_id: Uuid) -> Result<usize, AppError>;
     async fn save(&self, ip: SendingIp) -> Result<SendingIp, AppError>;
 }
 
@@ -54,8 +53,6 @@ pub trait SendingDomainRepository: Send + Sync {
     ) -> Result<Vec<SendingDomain>, AppError>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<SendingDomain>, AppError>;
     async fn find_by_domain(&self, tenant_id: Uuid, domain: &str) -> Result<Option<SendingDomain>, AppError>;
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError>;
-    async fn count_active_by_pool(&self, ip_pool_id: Uuid) -> Result<usize, AppError>;
     async fn save(&self, domain: SendingDomain) -> Result<SendingDomain, AppError>;
 }
 
@@ -67,9 +64,6 @@ pub trait EmailMessageRepository: Send + Sync {
         trash: TrashFilter,
     ) -> Result<Vec<EmailMessage>, AppError>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<EmailMessage>, AppError>;
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError>;
-    async fn count_active_by_domain(&self, domain_id: Uuid) -> Result<usize, AppError>;
-    async fn count_active_by_ip(&self, ip_id: Uuid) -> Result<usize, AppError>;
     async fn save(&self, msg: EmailMessage) -> Result<EmailMessage, AppError>;
 }
 
@@ -82,7 +76,6 @@ pub trait SuppressionRepository: Send + Sync {
     ) -> Result<Vec<Suppression>, AppError>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Suppression>, AppError>;
     async fn is_suppressed(&self, tenant_id: Uuid, email: &str) -> Result<bool, AppError>;
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError>;
     async fn save(&self, suppression: Suppression) -> Result<Suppression, AppError>;
 }
 
@@ -94,7 +87,6 @@ pub trait WebhookEndpointRepository: Send + Sync {
         trash: TrashFilter,
     ) -> Result<Vec<WebhookEndpoint>, AppError>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<WebhookEndpoint>, AppError>;
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError>;
     async fn save(&self, endpoint: WebhookEndpoint) -> Result<WebhookEndpoint, AppError>;
 }
 
@@ -106,4 +98,40 @@ pub trait InboundEventRepository: Send + Sync {
         trash: TrashFilter,
     ) -> Result<Vec<InboundEvent>, AppError>;
     async fn save(&self, event: InboundEvent) -> Result<InboundEvent, AppError>;
+}
+
+#[async_trait]
+pub trait EndpointRegistryRepository: Send + Sync {
+    async fn sync_registries(
+        &self,
+        endpoints: &[EndpointSyncItem],
+        permissions: &[PermissionSyncItem],
+    ) -> Result<(), AppError>;
+    async fn list_endpoints_with_permissions(&self) -> Result<Vec<EndpointWithPermissions>, AppError>;
+}
+
+#[async_trait]
+pub trait AgsBootstrapRepository: Send + Sync {
+    async fn ensure_roles_and_sync_super_admin(
+        &self,
+        roles: &[RoleSyncItem],
+        super_admin_key: &str,
+    ) -> Result<(Uuid, usize), AppError>;
+
+    async fn ensure_admin_user_with_super_admin_access(
+        &self,
+        input: &AdminBootstrapInput,
+        super_admin_role_id: Uuid,
+    ) -> Result<AdminBootstrapResult, AppError>;
+}
+
+#[async_trait]
+pub trait UserRepository: Send + Sync {
+    async fn find_active_by_identifier(&self, identifier: &str) -> Result<Option<User>, AppError>;
+    async fn find_active_by_id(&self, id: Uuid) -> Result<Option<User>, AppError>;
+    async fn create_user_with_role(&self, user: User, role_key: &str) -> Result<User, AppError>;
+    async fn get_user_roles_and_permissions(
+        &self,
+        user_id: Uuid,
+    ) -> Result<(Vec<String>, Vec<String>), AppError>;
 }

@@ -1,0 +1,436 @@
+{
+  "endpoints": [
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/health$",
+      "permission": [],
+      "needAuthentication": false,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/auth/login$",
+      "permission": [],
+      "needAuthentication": false,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/auth/forgot\\-password$",
+      "permission": [],
+      "needAuthentication": false,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/auth/me$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/dashboard/stats$",
+      "permission": [
+        "dashboard.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/tenants$",
+      "permission": [
+        "tenants.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/tenants$",
+      "permission": [
+        "tenants.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/tenants/[^/]+$",
+      "permission": [
+        "tenants.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "mail",
+      "path": "^api/v1/tenants/[^/]+$",
+      "permission": [
+        "tenants.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/tenants/[^/]+$",
+      "permission": [
+        "tenants.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/api\\-keys$",
+      "permission": [
+        "apiKeys.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/api\\-keys$",
+      "permission": [
+        "apiKeys.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/api\\-keys/[^/]+$",
+      "permission": [
+        "apiKeys.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/ip\\-pools$",
+      "permission": [
+        "ipPools.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/ip\\-pools$",
+      "permission": [
+        "ipPools.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/ip\\-pools/[^/]+$",
+      "permission": [
+        "ipPools.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "mail",
+      "path": "^api/v1/ip\\-pools/[^/]+$",
+      "permission": [
+        "ipPools.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/ip\\-pools/[^/]+$",
+      "permission": [
+        "ipPools.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/sending\\-ips$",
+      "permission": [
+        "sendingIps.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/sending\\-ips$",
+      "permission": [
+        "sendingIps.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/sending\\-ips/scan\\-subnet$",
+      "permission": [
+        "sendingIps.scanSubnet"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/sending\\-ips/[^/]+$",
+      "permission": [
+        "sendingIps.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "mail",
+      "path": "^api/v1/sending\\-ips/[^/]+$",
+      "permission": [
+        "sendingIps.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/sending\\-ips/[^/]+$",
+      "permission": [
+        "sendingIps.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/sending\\-ips/[^/]+/check\\-reputation$",
+      "permission": [
+        "sendingIps.checkReputation"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/sending\\-domains$",
+      "permission": [
+        "sendingDomains.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/sending\\-domains$",
+      "permission": [
+        "sendingDomains.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/sending\\-domains/[^/]+$",
+      "permission": [
+        "sendingDomains.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "mail",
+      "path": "^api/v1/sending\\-domains/[^/]+$",
+      "permission": [
+        "sendingDomains.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/sending\\-domains/[^/]+$",
+      "permission": [
+        "sendingDomains.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/sending\\-domains/[^/]+/verify\\-dns$",
+      "permission": [
+        "sendingDomains.verifyDns"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/email\\-messages$",
+      "permission": [
+        "emailMessages.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/email\\-messages$",
+      "permission": [
+        "emailMessages.send"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/email\\-messages/preview\\-mime$",
+      "permission": [
+        "emailMessages.previewMime"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/email\\-messages/[^/]+$",
+      "permission": [
+        "emailMessages.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/suppressions$",
+      "permission": [
+        "suppressions.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/suppressions$",
+      "permission": [
+        "suppressions.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/suppressions/[^/]+$",
+      "permission": [
+        "suppressions.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/webhook\\-endpoints$",
+      "permission": [
+        "webhookEndpoints.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/webhook\\-endpoints$",
+      "permission": [
+        "webhookEndpoints.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "mail",
+      "path": "^api/v1/webhook\\-endpoints/[^/]+$",
+      "permission": [
+        "webhookEndpoints.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/webhook\\-endpoints/[^/]+$",
+      "permission": [
+        "webhookEndpoints.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/inbound\\-events$",
+      "permission": [
+        "inboundEvents.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/inbound\\-events$",
+      "permission": [
+        "inboundEvents.ingest"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    }
+  ]
+}

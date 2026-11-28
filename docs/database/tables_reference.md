@@ -1,6 +1,6 @@
 # 🗄️ مرجع جداول دیتابیس `smtpilot`
 
-> تمام جداول و ستون‌های PostgreSQL در فایل‌های مهاجرت `backend/migrations/20261125000001_CreateInitialSchema.sql` و `backend/migrations/20261126000001_AddIndexesAndCheckConstraints.sql` به صورت استاندارد **`snake_case`** تعریف شده‌اند. مقادیر Enumها در دیتابیس به صورت `snake_case` (مثل `warming_up`، `dry_run`، `hard_bounce`) ذخیره می‌شوند.
+> تمام جداول و ستون‌های PostgreSQL در فایل‌های مهاجرت `backend/migrations/20261125000001_CreateInitialSchema.sql`، `backend/migrations/20261126000001_AddIndexesAndCheckConstraints.sql`، `backend/migrations/20261128000001_CreateEndpointsTable.sql`، `backend/migrations/20261128000002_CreatePermissionsAndEndpointPermissionTables.sql`، `backend/migrations/20261128000003_AddServiceAndAgsUserRoleTables.sql` و `backend/migrations/20261128000004_CreatePermissionRoleTable.sql` به صورت استاندارد **`snake_case`** تعریف شده‌اند. مقادیر Enumها در دیتابیس به صورت `snake_case` (مثل `warming_up`، `dry_run`، `hard_bounce`) ذخیره می‌شوند. تمام جداول دارای `id` از نوع `UUID` هستند و یکتایی روی جداول Soft Delete فقط برای رکوردهای `deleted_at IS NULL` اعمال می‌شود.
 
 ---
 
@@ -175,3 +175,108 @@
 | `created_at` | زمان ایجاد |
 | `updated_at` | زمان آخرین ویرایش |
 | `deleted_at` | زمان حذف نرم |
+
+---
+
+### 🗄️ جدول: `endpoints`
+**هدف:** نگهداری رجیستری اندپوینت‌های HTTP سیستم و وضعیت نیاز به احراز هویت و بررسی دسترسی برای هر مسیر.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `method` | متد HTTP (`get`, `post`, `put`, `patch`, `delete`) |
+| `service` | نام سرویس مالک (`ags` یا `mail`) |
+| `path` | الگوی Regex مسیر اندپوینت (مثلاً `^api/v1/tenants/[^/]+$`) |
+| `need_authentication` | آیا نیاز به توکن / لاگین بودن دارد؟ |
+| `need_authorization` | آیا نیاز به بررسی دسترسی (ACL) دارد؟ |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `permissions`
+**هدف:** نگهداری لیست دسترسی‌های سیستم (`key` مطابق `permissions.json` و `title` به صورت PascalCase با فاصله).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `key` | کلید یکتای دسترسی (مثلاً `apiKeys.create`) |
+| `title` | عنوان خوانای دسترسی (مثلاً `ApiKeys Create`) |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `endpoint_permission`
+**هدف:** جدول Pivot برای اتصال هر اندپوینت به دسترسی‌های مورد نیاز آن (کلید اصلی ترکیبی).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `endpoint_id` | کلید خارجی به `endpoints(id)` (بخش اول کلید اصلی ترکیبی) |
+| `permission_id` | کلید خارجی به `permissions(id)` (بخش دوم کلید اصلی ترکیبی) |
+
+---
+
+### 🗄️ جدول: `users` (سرویس `ags`)
+**هدف:** نگهداری کاربران سیستم (مدیران و مشتریان) برای احراز هویت و کنترل دسترسی در Access Gateway Service.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `username` | نام کاربری یکتا و اختیاری (روی رکوردهای فعال) |
+| `email` | ایمیل یکتا و اختیاری (روی رکوردهای فعال) |
+| `country_code` | کد کشور (اختیاری) |
+| `phone` | شماره تماس یکتا و اختیاری (روی رکوردهای فعال) |
+| `password` | رمز عبور هش‌شده |
+| `status` | وضعیت کاربر (`active`, `inactive`) |
+| `email_verify_at` | زمان تایید ایمیل (اختیاری) |
+| `phone_verify_at` | زمان تایید شماره موبایل (اختیاری) |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `roles` (سرویس `ags`)
+**هدف:** نگهداری نقش‌های کاربری در سیستم ACL.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `key` | کلید یکتای نقش (روی رکوردهای فعال) |
+| `title` | عنوان نمایشی نقش |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `role_user` (سرویس `ags`)
+**هدف:** جدول Pivot اتصال نقش‌ها به کاربران (`PRIMARY KEY (role_id, user_id)`).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `role_id` | کلید خارجی به `roles(id)` |
+| `user_id` | کلید خارجی به `users(id)` |
+
+---
+
+### 🗄️ جدول: `permission_user` (سرویس `ags`)
+**هدف:** جدول Pivot اعطای مستقیم دسترسی به کاربران (`PRIMARY KEY (permission_id, user_id)`).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `permission_id` | کلید خارجی به `permissions(id)` |
+| `user_id` | کلید خارجی به `users(id)` |
+
+---
+
+### 🗄️ جدول: `permission_role` (سرویس `ags`)
+**هدف:** جدول Pivot اتصال دسترسی‌ها به نقش‌ها (`PRIMARY KEY (permission_id, role_id)`).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `permission_id` | کلید خارجی به `permissions(id)` |
+| `role_id` | کلید خارجی به `roles(id)` |

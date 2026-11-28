@@ -1,0 +1,12 @@
+{
+  "roles": [
+    {
+      "key": "superAdmin",
+      "title": "Super Admin"
+    },
+    {
+      "key": "user",
+      "title": "User"
+    }
+  ]
+}

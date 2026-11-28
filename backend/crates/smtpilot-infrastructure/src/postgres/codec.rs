@@ -1,6 +1,6 @@
 use smtpilot_domain::{
     AppError, DeliveryStatus, DomainStatus, InboundEventType, IpStatus, StreamType,
-    SuppressionReason, TenantStatus, TrashFilter,
+    SuppressionReason, TenantStatus, TrashFilter, UserStatus,
 };
 
 pub(crate) fn trash_sql(filter: TrashFilter) -> &'static str {
@@ -23,10 +23,6 @@ pub(crate) fn from_i32_u8(val: i32, col: &str) -> Result<u8, AppError> {
     u8::try_from(val).map_err(|_| AppError::Internal(format!("Out-of-range integer in column '{}'.", col)))
 }
 
-pub(crate) fn count_to_usize(val: i64) -> Result<usize, AppError> {
-    usize::try_from(val).map_err(|_| AppError::Internal("Negative count returned from database.".to_string()))
-}
-
 pub(crate) fn tenant_status_to_db(v: &TenantStatus) -> &'static str {
     match v {
         TenantStatus::Active => "active",
@@ -39,6 +35,21 @@ pub(crate) fn tenant_status_from_db(s: &str) -> Result<TenantStatus, AppError> {
         "active" => Ok(TenantStatus::Active),
         "suspended" => Ok(TenantStatus::Suspended),
         _ => Err(AppError::Internal(format!("Unknown tenant status '{}'.", s))),
+    }
+}
+
+pub(crate) fn user_status_to_db(v: UserStatus) -> &'static str {
+    match v {
+        UserStatus::Active => "active",
+        UserStatus::Inactive => "inactive",
+    }
+}
+
+pub(crate) fn user_status_from_db(s: &str) -> Result<UserStatus, AppError> {
+    match s {
+        "active" => Ok(UserStatus::Active),
+        "inactive" => Ok(UserStatus::Inactive),
+        _ => Err(AppError::Internal(format!("Unknown user status '{}'.", s))),
     }
 }
 

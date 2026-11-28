@@ -1,17 +1,22 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use smtpilot_application::{
-    ApiKeyService, DashboardService, EmailDispatchService, InboundBounceService, IpPoolService,
-    SendingDomainService, SendingIpService, SuppressionService, TenantService, WebhookService,
+    ApiKeyService, AuthService, DashboardService, EmailDispatchService, InboundBounceService,
+    IpPoolService, SendingDomainService, SendingIpService, SuppressionService, TenantService,
+    WebhookService,
 };
 use smtpilot_domain::{
-    ApiKeyRepository, BounceParser, DkimSigner, DnsInspector, EmailMessageRepository,
-    InboundEventRepository, IpPoolRepository, MailTransport, MimeComposer, SendingDomainRepository,
-    SendingIpRepository, SuppressionRepository, TenantRepository, WebhookEndpointRepository,
+    AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, ApiKeyRepository,
+    BounceParser, DkimSigner, DnsInspector, EmailMessageRepository, EndpointRegistryRepository,
+    InboundEventRepository, IpPoolRepository, MailTransport, MimeComposer, PasswordHasher,
+    PermissionAuthorizer, SendingDomainRepository, SendingIpRepository, SuppressionRepository,
+    TenantRepository, TokenAuthenticator, TokenService, UserRepository, WebhookEndpointRepository,
 };
 use smtpilot_infrastructure::{
-    DryRunOrSmtpTransport, PgStore, RsaDkimSigner, StalwartBounceParser, StalwartMimeComposer,
-    SystemDnsInspector,
+    Argon2PasswordHasher, DryRunOrSmtpTransport, Hs256TokenService, JwtTokenAuthenticator,
+    PgConnectionConfig, PgStore, RsaDkimSigner, StalwartBounceParser, StalwartMimeComposer,
+    SubjectPermissionAuthorizer, SystemDnsInspector,
 };
 
 pub struct Repositories {
@@ -24,6 +29,9 @@ pub struct Repositories {
     pub suppressions: Arc<dyn SuppressionRepository>,
     pub webhooks: Arc<dyn WebhookEndpointRepository>,
     pub inbound: Arc<dyn InboundEventRepository>,
+    pub endpoint_registry: Arc<dyn EndpointRegistryRepository>,
+    pub ags_bootstrap: Arc<dyn AgsBootstrapRepository>,
+    pub users: Arc<dyn UserRepository>,
 }
 
 impl Repositories {
@@ -38,6 +46,9 @@ impl Repositories {
             + SuppressionRepository
             + WebhookEndpointRepository
             + InboundEventRepository
+            + EndpointRegistryRepository
+            + AgsBootstrapRepository
+            + UserRepository
             + 'static,
     {
         Self {
@@ -49,7 +60,10 @@ impl Repositories {
             email_messages: store.clone(),
             suppressions: store.clone(),
             webhooks: store.clone(),
-            inbound: store,
+            inbound: store.clone(),
+            endpoint_registry: store.clone(),
+            ags_bootstrap: store.clone(),
+            users: store,
         }
     }
 }
@@ -60,10 +74,15 @@ pub struct Adapters {
     pub composer: Arc<dyn MimeComposer>,
     pub transport: Arc<dyn MailTransport>,
     pub parser: Arc<dyn BounceParser>,
+    pub authenticator: Arc<dyn TokenAuthenticator>,
+    pub authorizer: Arc<dyn PermissionAuthorizer>,
+    pub password_hasher: Arc<dyn PasswordHasher>,
+    pub token_service: Arc<dyn TokenService>,
 }
 
 #[derive(Clone)]
 pub struct AppState {
+    pub auth: Arc<AuthService>,
     pub tenants: Arc<TenantService>,
     pub api_keys: Arc<ApiKeyService>,
     pub ip_pools: Arc<IpPoolService>,
@@ -74,24 +93,95 @@ pub struct AppState {
     pub webhooks: Arc<WebhookService>,
     pub inbound: Arc<InboundBounceService>,
     pub dashboard: Arc<DashboardService>,
+    pub endpoint_registry: Arc<dyn EndpointRegistryRepository>,
+    pub ags_bootstrap: Arc<dyn AgsBootstrapRepository>,
+    pub authenticator: Arc<dyn TokenAuthenticator>,
+    pub authorizer: Arc<dyn PermissionAuthorizer>,
+    pub password_hasher: Arc<dyn PasswordHasher>,
 }
 
 impl AppState {
-    pub async fn build_from_env() -> Result<Self, String> {
-        let database_url = std::env::var("DATABASE_URL")
-            .map_err(|_| "DATABASE_URL environment variable is required.".to_string())?;
-        let max_connections: u32 = std::env::var("DATABASE_MAX_CONNECTIONS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(10);
+    pub async fn sync_registered_endpoints(&self) -> Result<(), String> {
+        let (endpoints, permissions) =
+            crate::registry::build_sync_payload(&crate::registered_endpoints());
+        self.endpoint_registry
+            .sync_registries(&endpoints, &permissions)
+            .await
+            .map_err(|e| e.to_string())
+    }
 
-        let store = PgStore::connect(&database_url, max_connections)
+    pub async fn bootstrap_ags_access(
+        &self,
+        registries_dir: &Path,
+        admin_username: Option<String>,
+        admin_email: Option<String>,
+        admin_password: Option<String>,
+    ) -> Result<Option<AdminBootstrapResult>, String> {
+        let roles = crate::registry::load_roles_manifest(registries_dir)?;
+        let (super_admin_role_id, _synced_count) = self
+            .ags_bootstrap
+            .ensure_roles_and_sync_super_admin(&roles, "superAdmin")
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let has_username = admin_username
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let has_email = admin_email
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        if !has_username && !has_email {
+            tracing::warn!("Skipping admin bootstrap: neither ADMIN_USERNAME nor ADMIN_EMAIL is set.");
+            return Ok(None);
+        }
+
+        let password = admin_password
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                "ADMIN_PASSWORD is required when ADMIN_USERNAME or ADMIN_EMAIL is set.".to_string()
+            })?;
+
+        let password_hash = self
+            .password_hasher
+            .hash_password(password)
+            .map_err(|e| e.to_string())?;
+
+        let result = self
+            .ags_bootstrap
+            .ensure_admin_user_with_super_admin_access(
+                &AdminBootstrapInput {
+                    username: admin_username,
+                    email: admin_email,
+                    password_hash,
+                },
+                super_admin_role_id,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        Ok(Some(result))
+    }
+
+    pub async fn build_from_env() -> Result<Self, String> {
+        crate::cli::run_extract_registries(None)?;
+
+        let pg_cfg = PgConnectionConfig::from_env().map_err(|e| e.to_string())?;
+
+        PgStore::ensure_database_exists(&pg_cfg.migration_url)
             .await
             .map_err(|e| e.to_string())?;
 
         if std::env::var("RUN_MIGRATIONS").as_deref() != Ok("false") {
-            store.run_migrations().await.map_err(|e| e.to_string())?;
+            PgStore::run_migrations_with_config(&pg_cfg)
+                .await
+                .map_err(|e| e.to_string())?;
         }
+
+        let store = PgStore::connect_with_config(&pg_cfg)
+            .await
+            .map_err(|e| e.to_string())?;
 
         if std::env::var("SEED_DEMO_DATA").as_deref() == Ok("true") {
             store
@@ -101,45 +191,56 @@ impl AppState {
         }
 
         let repos = Repositories::from_store(Arc::new(store));
+        let token_service: Arc<dyn TokenService> = Arc::new(Hs256TokenService::from_env());
         let adapters = Adapters {
             dns: Arc::new(SystemDnsInspector),
             dkim: Arc::new(RsaDkimSigner),
             composer: Arc::new(StalwartMimeComposer),
             transport: Arc::new(DryRunOrSmtpTransport::from_env()),
             parser: Arc::new(StalwartBounceParser),
+            authenticator: Arc::new(JwtTokenAuthenticator::new(
+                token_service.clone(),
+                repos.users.clone(),
+            )),
+            authorizer: Arc::new(SubjectPermissionAuthorizer),
+            password_hasher: Arc::new(Argon2PasswordHasher),
+            token_service,
         };
 
-        Ok(Self::from_parts(repos, adapters))
+        let state = Self::from_parts(repos, adapters);
+        state.sync_registered_endpoints().await?;
+        state
+            .bootstrap_ags_access(
+                &crate::registry::default_registries_dir(),
+                std::env::var("ADMIN_USERNAME").ok(),
+                std::env::var("ADMIN_EMAIL").ok(),
+                std::env::var("ADMIN_PASSWORD").ok(),
+            )
+            .await?;
+
+        Ok(state)
     }
 
     pub fn from_parts(repos: Repositories, adapters: Adapters) -> Self {
-        let tenants = Arc::new(TenantService::new(
-            repos.tenants.clone(),
-            repos.sending_domains.clone(),
-            repos.api_keys.clone(),
-            repos.email_messages.clone(),
-            repos.suppressions.clone(),
-            repos.webhooks.clone(),
+        let auth = Arc::new(AuthService::new(
+            repos.users.clone(),
+            adapters.password_hasher.clone(),
+            adapters.token_service.clone(),
         ));
+        let tenants = Arc::new(TenantService::new(repos.tenants.clone()));
         let api_keys = Arc::new(ApiKeyService::new(
             repos.api_keys.clone(),
             repos.tenants.clone(),
         ));
-        let ip_pools = Arc::new(IpPoolService::new(
-            repos.ip_pools.clone(),
-            repos.sending_ips.clone(),
-            repos.sending_domains.clone(),
-        ));
+        let ip_pools = Arc::new(IpPoolService::new(repos.ip_pools.clone()));
         let sending_ips = Arc::new(SendingIpService::new(
             repos.sending_ips.clone(),
             repos.ip_pools.clone(),
-            repos.email_messages.clone(),
             adapters.dns.clone(),
         ));
         let sending_domains = Arc::new(SendingDomainService::new(
             repos.sending_domains.clone(),
             repos.tenants.clone(),
-            repos.email_messages.clone(),
             adapters.dkim.clone(),
             adapters.dns,
         ));
@@ -176,6 +277,7 @@ impl AppState {
         ));
 
         Self {
+            auth,
             tenants,
             api_keys,
             ip_pools,
@@ -186,6 +288,11 @@ impl AppState {
             webhooks,
             inbound,
             dashboard,
+            endpoint_registry: repos.endpoint_registry,
+            ags_bootstrap: repos.ags_bootstrap,
+            authenticator: adapters.authenticator,
+            authorizer: adapters.authorizer,
+            password_hasher: adapters.password_hasher,
         }
     }
 }

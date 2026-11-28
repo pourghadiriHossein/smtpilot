@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use smtpilot_domain::{AppError, SendingDomain, SendingDomainRepository, TrashFilter};
 
-use super::codec::{count_to_usize, domain_status_from_db, domain_status_to_db, trash_sql};
+use super::codec::{domain_status_from_db, domain_status_to_db, trash_sql};
 use super::error::map_db_error;
 use super::PgStore;
 
@@ -106,30 +106,6 @@ impl SendingDomainRepository for PgStore {
         .map_err(map_db_error)?;
 
         row.map(SendingDomain::try_from).transpose()
-    }
-
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sending_domains WHERE deleted_at IS NULL AND tenant_id = $1",
-        )
-        .bind(tenant_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_db_error)?;
-
-        count_to_usize(count)
-    }
-
-    async fn count_active_by_pool(&self, ip_pool_id: Uuid) -> Result<usize, AppError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sending_domains WHERE deleted_at IS NULL AND ip_pool_id = $1",
-        )
-        .bind(ip_pool_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_db_error)?;
-
-        count_to_usize(count)
     }
 
     async fn save(&self, domain: SendingDomain) -> Result<SendingDomain, AppError> {

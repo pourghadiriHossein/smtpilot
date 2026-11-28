@@ -6,8 +6,8 @@ use uuid::Uuid;
 use smtpilot_domain::{AppError, EmailMessage, EmailMessageRepository, TrashFilter};
 
 use super::codec::{
-    count_to_usize, delivery_status_from_db, delivery_status_to_db, stream_type_from_db,
-    stream_type_to_db, trash_sql,
+    delivery_status_from_db, delivery_status_to_db, stream_type_from_db, stream_type_to_db,
+    trash_sql,
 };
 use super::error::map_db_error;
 use super::PgStore;
@@ -98,42 +98,6 @@ impl EmailMessageRepository for PgStore {
         .map_err(map_db_error)?;
 
         row.map(EmailMessage::try_from).transpose()
-    }
-
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM email_messages WHERE deleted_at IS NULL AND tenant_id = $1",
-        )
-        .bind(tenant_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_db_error)?;
-
-        count_to_usize(count)
-    }
-
-    async fn count_active_by_domain(&self, domain_id: Uuid) -> Result<usize, AppError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM email_messages WHERE deleted_at IS NULL AND sending_domain_id = $1",
-        )
-        .bind(domain_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_db_error)?;
-
-        count_to_usize(count)
-    }
-
-    async fn count_active_by_ip(&self, ip_id: Uuid) -> Result<usize, AppError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM email_messages WHERE deleted_at IS NULL AND sending_ip_id = $1",
-        )
-        .bind(ip_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_db_error)?;
-
-        count_to_usize(count)
     }
 
     async fn save(&self, msg: EmailMessage) -> Result<EmailMessage, AppError> {

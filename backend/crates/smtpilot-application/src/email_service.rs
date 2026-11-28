@@ -354,8 +354,7 @@ impl SuppressionService {
         self.suppressions.save(entity).await
     }
 
-    /// Soft-deletes a suppression entry. `suppressions` is a leaf entity with no dependent tables.
-    /// Soft-deletes a webhook endpoint. `webhook_endpoints` is a leaf entity with no dependent tables.
+    /// Soft-deletes the record (no dependency check).
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         let mut item = self
             .suppressions
@@ -467,7 +466,7 @@ impl WebhookService {
         self.webhooks.save(endpoint).await
     }
 
-    /// Soft-deletes a webhook endpoint. `webhook_endpoints` is a leaf entity with no dependent tables.
+    /// Soft-deletes the record (no dependency check).
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         let mut endpoint = self
             .webhooks

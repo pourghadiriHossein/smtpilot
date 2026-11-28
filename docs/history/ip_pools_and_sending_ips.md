@@ -22,3 +22,10 @@
   - حذف کد مرده و وابستگی اضافی `messages` از `IpPoolService::delete` (حذف فراخوانی اشتباه `count_active_by_tenant(id)`).
   - افزودن بررسی یکتایی نام استخر IP در `create`/`update` و اعتبارسنجی `warmupStage >= 1` در `SendingIpService::update`.
   - افزودن ایندکس‌های یکتای جزئی، ایندکس `ip_pool_id` و محدودیت‌های `CHECK` و تکمیل تست‌های `409`/`204`/`404` برای `ip-pools` و `sending-ips` روی `memory` و `postgres`.
+
+## ۱۴۰۵/۰۹/۰۷ (۲۰۲۶/۱۱/۲۸) — حذف قانون ۴۰۹ و تبدیل DELETE به Soft Delete مستقیم
+- **خواسته کاربر:** حذف بررسی تداخل حذف (`409 Conflict`) چون متعلق به پروژه دیگری بوده است.
+- **تصمیم و پیاده‌سازی:**
+  - حذف بررسی وابستگی از `IpPoolService::delete` و `SendingIpService::delete` و ساده‌سازی سازنده‌ها.
+  - حذف `count_active_by_pool` از `SendingIpRepository`.
+  - به‌روزرسانی تست‌های `ip-pools` و `sending-ips` به Soft Delete مستقیم (`204` و سپس `404`).

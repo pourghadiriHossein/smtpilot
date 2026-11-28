@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use smtpilot_domain::{AppError, TrashFilter, WebhookEndpoint, WebhookEndpointRepository};
 
-use super::codec::{count_to_usize, trash_sql};
+use super::codec::trash_sql;
 use super::error::map_db_error;
 use super::PgStore;
 
@@ -73,18 +73,6 @@ impl WebhookEndpointRepository for PgStore {
         .map_err(map_db_error)?;
 
         Ok(row.map(WebhookEndpoint::from))
-    }
-
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM webhook_endpoints WHERE deleted_at IS NULL AND tenant_id = $1",
-        )
-        .bind(tenant_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_db_error)?;
-
-        count_to_usize(count)
     }
 
     async fn save(&self, endpoint: WebhookEndpoint) -> Result<WebhookEndpoint, AppError> {

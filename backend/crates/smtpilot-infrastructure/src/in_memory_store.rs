@@ -1,14 +1,18 @@
 use async_trait::async_trait;
+use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    ApiKey, ApiKeyRepository, AppError, EmailMessage, EmailMessageRepository, InboundEvent,
-    InboundEventRepository, IpPool, IpPoolRepository, SendingDomain, SendingDomainRepository,
-    SendingIp, SendingIpRepository, Suppression, SuppressionRepository, Tenant, TenantRepository,
-    TrashFilter, WebhookEndpoint, WebhookEndpointRepository,
+    AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, ApiKey, ApiKeyRepository,
+    AppError, EmailMessage, EmailMessageRepository, EndpointRecord, EndpointRegistryRepository,
+    EndpointSyncItem, EndpointWithPermissions, InboundEvent, InboundEventRepository, IpPool,
+    IpPoolRepository, PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingDomain,
+    SendingDomainRepository, SendingIp, SendingIpRepository, Suppression, SuppressionRepository,
+    Tenant, TenantRepository, TrashFilter, User, UserRepository, UserStatus, WebhookEndpoint,
+    WebhookEndpointRepository,
 };
 
 use crate::demo_seed::build_demo_dataset;
@@ -24,6 +28,14 @@ struct StoreData {
     suppressions: HashMap<Uuid, Suppression>,
     webhooks: HashMap<Uuid, WebhookEndpoint>,
     inbound_events: HashMap<Uuid, InboundEvent>,
+    endpoints: HashMap<(String, String), EndpointRecord>,
+    permissions: HashMap<String, PermissionRecord>,
+    endpoint_permissions: HashMap<Uuid, Vec<Uuid>>,
+    roles: HashMap<String, Role>,
+    users: HashMap<Uuid, User>,
+    permission_role: HashMap<Uuid, Vec<Uuid>>,
+    role_user: HashMap<Uuid, Vec<Uuid>>,
+    permission_user: HashMap<Uuid, Vec<Uuid>>,
 }
 
 #[derive(Clone)]
@@ -137,17 +149,6 @@ impl ApiKeyRepository for InMemoryStore {
         Ok(self.inner.read().await.api_keys.get(&id).cloned())
     }
 
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .api_keys
-            .values()
-            .filter(|k| k.deleted_at.is_none() && k.tenant_id == tenant_id)
-            .count())
-    }
-
     async fn save(&self, key: ApiKey) -> Result<ApiKey, AppError> {
         self.inner.write().await.api_keys.insert(key.id, key.clone());
         Ok(key)
@@ -223,17 +224,6 @@ impl SendingIpRepository for InMemoryStore {
             .cloned())
     }
 
-    async fn count_active_by_pool(&self, ip_pool_id: Uuid) -> Result<usize, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .sending_ips
-            .values()
-            .filter(|i| i.deleted_at.is_none() && i.ip_pool_id == ip_pool_id)
-            .count())
-    }
-
     async fn save(&self, ip: SendingIp) -> Result<SendingIp, AppError> {
         self.inner.write().await.sending_ips.insert(ip.id, ip.clone());
         Ok(ip)
@@ -278,28 +268,6 @@ impl SendingDomainRepository for InMemoryStore {
             .cloned())
     }
 
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .sending_domains
-            .values()
-            .filter(|d| d.deleted_at.is_none() && d.tenant_id == tenant_id)
-            .count())
-    }
-
-    async fn count_active_by_pool(&self, ip_pool_id: Uuid) -> Result<usize, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .sending_domains
-            .values()
-            .filter(|d| d.deleted_at.is_none() && d.ip_pool_id == Some(ip_pool_id))
-            .count())
-    }
-
     async fn save(&self, domain: SendingDomain) -> Result<SendingDomain, AppError> {
         self.inner
             .write()
@@ -331,39 +299,6 @@ impl EmailMessageRepository for InMemoryStore {
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<EmailMessage>, AppError> {
         Ok(self.inner.read().await.email_messages.get(&id).cloned())
-    }
-
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .email_messages
-            .values()
-            .filter(|m| m.deleted_at.is_none() && m.tenant_id == tenant_id)
-            .count())
-    }
-
-    async fn count_active_by_domain(&self, domain_id: Uuid) -> Result<usize, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .email_messages
-            .values()
-            .filter(|m| m.deleted_at.is_none() && m.sending_domain_id == domain_id)
-            .count())
-    }
-
-    async fn count_active_by_ip(&self, ip_id: Uuid) -> Result<usize, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .email_messages
-            .values()
-            .filter(|m| m.deleted_at.is_none() && m.sending_ip_id == Some(ip_id))
-            .count())
     }
 
     async fn save(&self, msg: EmailMessage) -> Result<EmailMessage, AppError> {
@@ -406,17 +341,6 @@ impl SuppressionRepository for InMemoryStore {
             .any(|s| s.deleted_at.is_none() && s.tenant_id == tenant_id && s.email == normalized))
     }
 
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .suppressions
-            .values()
-            .filter(|s| s.deleted_at.is_none() && s.tenant_id == tenant_id)
-            .count())
-    }
-
     async fn save(&self, suppression: Suppression) -> Result<Suppression, AppError> {
         self.inner
             .write()
@@ -448,17 +372,6 @@ impl WebhookEndpointRepository for InMemoryStore {
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<WebhookEndpoint>, AppError> {
         Ok(self.inner.read().await.webhooks.get(&id).cloned())
-    }
-
-    async fn count_active_by_tenant(&self, tenant_id: Uuid) -> Result<usize, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .webhooks
-            .values()
-            .filter(|w| w.deleted_at.is_none() && w.tenant_id == tenant_id)
-            .count())
     }
 
     async fn save(&self, endpoint: WebhookEndpoint) -> Result<WebhookEndpoint, AppError> {
@@ -497,5 +410,398 @@ impl InboundEventRepository for InMemoryStore {
             .inbound_events
             .insert(event.id, event.clone());
         Ok(event)
+    }
+}
+
+#[async_trait]
+impl EndpointRegistryRepository for InMemoryStore {
+    async fn sync_registries(
+        &self,
+        endpoints: &[EndpointSyncItem],
+        permissions: &[PermissionSyncItem],
+    ) -> Result<(), AppError> {
+        let mut guard = self.inner.write().await;
+        let now = Utc::now();
+
+        let mut endpoint_ids: HashMap<(String, String), Uuid> = HashMap::new();
+        for ep in endpoints {
+            let key = (ep.method.clone(), ep.path.clone());
+            let id = if let Some(existing) = guard
+                .endpoints
+                .get_mut(&key)
+                .filter(|e| e.deleted_at.is_none())
+            {
+                existing.service = ep.service;
+                existing.need_authentication = ep.need_authentication;
+                existing.need_authorization = ep.need_authorization;
+                existing.updated_at = now;
+                existing.id
+            } else {
+                let id = Uuid::new_v4();
+                guard.endpoints.insert(
+                    key.clone(),
+                    EndpointRecord {
+                        id,
+                        method: ep.method.clone(),
+                        service: ep.service,
+                        path: ep.path.clone(),
+                        need_authentication: ep.need_authentication,
+                        need_authorization: ep.need_authorization,
+                        created_at: now,
+                        updated_at: now,
+                        deleted_at: None,
+                    },
+                );
+                id
+            };
+            endpoint_ids.insert(key, id);
+        }
+
+        let mut permission_ids: HashMap<String, Uuid> = HashMap::new();
+        for perm in permissions {
+            let id = if let Some(existing) = guard
+                .permissions
+                .get_mut(&perm.key)
+                .filter(|p| p.deleted_at.is_none())
+            {
+                existing.title = perm.title.clone();
+                existing.updated_at = now;
+                existing.id
+            } else {
+                let id = Uuid::new_v4();
+                guard.permissions.insert(
+                    perm.key.clone(),
+                    PermissionRecord {
+                        id,
+                        key: perm.key.clone(),
+                        title: perm.title.clone(),
+                        created_at: now,
+                        updated_at: now,
+                        deleted_at: None,
+                    },
+                );
+                id
+            };
+            permission_ids.insert(perm.key.clone(), id);
+        }
+
+        guard.endpoint_permissions.clear();
+        for ep in endpoints {
+            let Some(&endpoint_id) = endpoint_ids.get(&(ep.method.clone(), ep.path.clone())) else {
+                continue;
+            };
+            let mut perm_ids = Vec::new();
+            for perm_key in &ep.permission_keys {
+                let Some(&perm_id) = permission_ids.get(perm_key) else {
+                    return Err(AppError::Internal(format!(
+                        "Permission '{}' missing during endpoint_permission sync.",
+                        perm_key
+                    )));
+                };
+                if !perm_ids.contains(&perm_id) {
+                    perm_ids.push(perm_id);
+                }
+            }
+            guard.endpoint_permissions.insert(endpoint_id, perm_ids);
+        }
+
+        Ok(())
+    }
+
+    async fn list_endpoints_with_permissions(
+        &self,
+    ) -> Result<Vec<EndpointWithPermissions>, AppError> {
+        let guard = self.inner.read().await;
+        let id_to_key: HashMap<Uuid, String> = guard
+            .permissions
+            .values()
+            .filter(|p| p.deleted_at.is_none())
+            .map(|p| (p.id, p.key.clone()))
+            .collect();
+
+        let mut endpoints: Vec<EndpointRecord> = guard
+            .endpoints
+            .values()
+            .filter(|e| e.deleted_at.is_none())
+            .cloned()
+            .collect();
+        endpoints.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+
+        Ok(endpoints
+            .into_iter()
+            .map(|endpoint| {
+                let mut perms: Vec<String> = guard
+                    .endpoint_permissions
+                    .get(&endpoint.id)
+                    .map(|ids| {
+                        ids.iter()
+                            .filter_map(|id| id_to_key.get(id).cloned())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                perms.sort();
+                EndpointWithPermissions {
+                    endpoint,
+                    permissions: perms,
+                }
+            })
+            .collect())
+    }
+}
+
+#[async_trait]
+impl AgsBootstrapRepository for InMemoryStore {
+    async fn ensure_roles_and_sync_super_admin(
+        &self,
+        roles: &[RoleSyncItem],
+        super_admin_key: &str,
+    ) -> Result<(Uuid, usize), AppError> {
+        let mut guard = self.inner.write().await;
+        let now = Utc::now();
+
+        let mut role_ids: HashMap<String, Uuid> = HashMap::new();
+        for role in roles {
+            let id = if let Some(existing) = guard
+                .roles
+                .get_mut(&role.key)
+                .filter(|r| r.deleted_at.is_none())
+            {
+                existing.title = role.title.clone();
+                existing.updated_at = now;
+                existing.id
+            } else {
+                let id = Uuid::new_v4();
+                guard.roles.insert(
+                    role.key.clone(),
+                    Role {
+                        id,
+                        key: role.key.clone(),
+                        title: role.title.clone(),
+                        created_at: now,
+                        updated_at: now,
+                        deleted_at: None,
+                    },
+                );
+                id
+            };
+            role_ids.insert(role.key.clone(), id);
+        }
+
+        let super_admin_role_id = role_ids.get(super_admin_key).copied().ok_or_else(|| {
+            AppError::Internal(format!(
+                "Role '{}' was not found in role.json manifest.",
+                super_admin_key
+            ))
+        })?;
+
+        let all_perm_ids: Vec<Uuid> = guard
+            .permissions
+            .values()
+            .filter(|p| p.deleted_at.is_none())
+            .map(|p| p.id)
+            .collect();
+        let count = all_perm_ids.len();
+        guard
+            .permission_role
+            .insert(super_admin_role_id, all_perm_ids);
+
+        Ok((super_admin_role_id, count))
+    }
+
+    async fn ensure_admin_user_with_super_admin_access(
+        &self,
+        input: &AdminBootstrapInput,
+        super_admin_role_id: Uuid,
+    ) -> Result<AdminBootstrapResult, AppError> {
+        let username = input
+            .username
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let email = input
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_lowercase);
+
+        if username.is_none() && email.is_none() {
+            return Err(AppError::validation_single(
+                "admin",
+                "Either ADMIN_USERNAME or ADMIN_EMAIL must be provided.",
+            ));
+        }
+
+        let mut guard = self.inner.write().await;
+        let now = Utc::now();
+
+        let existing_id = guard
+            .users
+            .values()
+            .find(|u| {
+                u.deleted_at.is_none()
+                    && (username
+                        .as_deref()
+                        .is_some_and(|un| u.username.as_deref() == Some(un))
+                        || email
+                            .as_deref()
+                            .is_some_and(|em| u.email.as_deref() == Some(em)))
+            })
+            .map(|u| u.id);
+
+        let (user_id, created) = if let Some(id) = existing_id {
+            (id, false)
+        } else {
+            let effective_username = username.or_else(|| email.clone());
+            let id = Uuid::new_v4();
+            guard.users.insert(
+                id,
+                User {
+                    id,
+                    username: effective_username,
+                    email,
+                    country_code: None,
+                    phone: None,
+                    password: input.password_hash.clone(),
+                    status: UserStatus::Active,
+                    email_verify_at: None,
+                    phone_verify_at: None,
+                    created_at: now,
+                    updated_at: now,
+                    deleted_at: None,
+                },
+            );
+            (id, true)
+        };
+
+        let user_roles = guard.role_user.entry(user_id).or_default();
+        if !user_roles.contains(&super_admin_role_id) {
+            user_roles.push(super_admin_role_id);
+        }
+
+        let role_perms = guard
+            .permission_role
+            .get(&super_admin_role_id)
+            .cloned()
+            .unwrap_or_default();
+        let count = role_perms.len();
+        guard.permission_user.insert(user_id, role_perms);
+
+        Ok(AdminBootstrapResult {
+            user_id,
+            created,
+            assigned_permissions_count: count,
+        })
+    }
+}
+
+#[async_trait]
+impl UserRepository for InMemoryStore {
+    async fn find_active_by_identifier(&self, identifier: &str) -> Result<Option<User>, AppError> {
+        let trimmed = identifier.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let guard = self.inner.read().await;
+        Ok(guard
+            .users
+            .values()
+            .find(|u| {
+                u.deleted_at.is_none()
+                    && (u
+                        .username
+                        .as_deref()
+                        .is_some_and(|un| un.eq_ignore_ascii_case(trimmed))
+                        || u.email
+                            .as_deref()
+                            .is_some_and(|em| em.eq_ignore_ascii_case(trimmed)))
+            })
+            .cloned())
+    }
+
+    async fn find_active_by_id(&self, id: Uuid) -> Result<Option<User>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .users
+            .get(&id)
+            .filter(|u| u.deleted_at.is_none())
+            .cloned())
+    }
+
+    async fn create_user_with_role(&self, user: User, role_key: &str) -> Result<User, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.users.insert(user.id, user.clone());
+
+        let role_id = guard
+            .roles
+            .get(role_key)
+            .filter(|r| r.deleted_at.is_none())
+            .map(|r| r.id);
+
+        if let Some(rid) = role_id {
+            let user_roles = guard.role_user.entry(user.id).or_default();
+            if !user_roles.contains(&rid) {
+                user_roles.push(rid);
+            }
+            let role_perms = guard.permission_role.get(&rid).cloned().unwrap_or_default();
+            let user_perms = guard.permission_user.entry(user.id).or_default();
+            for pid in role_perms {
+                if !user_perms.contains(&pid) {
+                    user_perms.push(pid);
+                }
+            }
+        }
+
+        Ok(user)
+    }
+
+    async fn get_user_roles_and_permissions(
+        &self,
+        user_id: Uuid,
+    ) -> Result<(Vec<String>, Vec<String>), AppError> {
+        let guard = self.inner.read().await;
+        let role_id_to_key: HashMap<Uuid, String> = guard
+            .roles
+            .values()
+            .filter(|r| r.deleted_at.is_none())
+            .map(|r| (r.id, r.key.clone()))
+            .collect();
+        let perm_id_to_key: HashMap<Uuid, String> = guard
+            .permissions
+            .values()
+            .filter(|p| p.deleted_at.is_none())
+            .map(|p| (p.id, p.key.clone()))
+            .collect();
+
+        let user_role_ids = guard.role_user.get(&user_id).cloned().unwrap_or_default();
+        let mut roles: Vec<String> = user_role_ids
+            .iter()
+            .filter_map(|rid| role_id_to_key.get(rid).cloned())
+            .collect();
+        roles.sort();
+        roles.dedup();
+
+        let mut perm_ids: Vec<Uuid> = guard
+            .permission_user
+            .get(&user_id)
+            .cloned()
+            .unwrap_or_default();
+        for rid in &user_role_ids {
+            if role_id_to_key.contains_key(rid) {
+                if let Some(rps) = guard.permission_role.get(rid) {
+                    perm_ids.extend(rps.iter().copied());
+                }
+            }
+        }
+
+        let mut permissions: Vec<String> = perm_ids
+            .iter()
+            .filter_map(|pid| perm_id_to_key.get(pid).cloned())
+            .collect();
+        permissions.sort();
+        permissions.dedup();
+
+        Ok((roles, permissions))
     }
 }

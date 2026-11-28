@@ -2,46 +2,24 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use smtpilot_domain::{paginate_slice, AppError, PaginationMeta, TrashFilter};
+use smtpilot_domain::{AppError, JsonApiQueryOptions, PagedResult, TrashFilter};
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiSuccess<T: Serialize> {
-    pub success: bool,
-    pub code: u16,
-    pub message: String,
-    pub data: T,
-}
+pub use crate::result_builder::{ApiResponse, ResultBuilder};
+pub type ApiSuccess<T> = ApiResponse<T>;
 
-pub fn ok_response<T: Serialize>(message: &str, data: T) -> (StatusCode, Json<ApiSuccess<T>>) {
-    (
-        StatusCode::OK,
-        Json(ApiSuccess {
-            success: true,
-            code: 200,
-            message: message.to_string(),
-            data,
-        }),
-    )
+pub fn ok_response<T: Serialize>(message: &str, data: T) -> (StatusCode, Json<ApiResponse<Value>>) {
+    ResultBuilder::ok(data).message(message).build()
 }
 
 pub fn created_response<T: Serialize>(
     message: &str,
     data: T,
-) -> (StatusCode, Json<ApiSuccess<T>>) {
-    (
-        StatusCode::CREATED,
-        Json(ApiSuccess {
-            success: true,
-            code: 201,
-            message: message.to_string(),
-            data,
-        }),
-    )
+) -> (StatusCode, Json<ApiResponse<Value>>) {
+    ResultBuilder::created(data).message(message).build()
 }
 
 pub fn no_content_response() -> StatusCode {
@@ -53,12 +31,19 @@ pub fn paginated_envelope<T: Serialize + Clone>(
     items: Vec<T>,
     page: usize,
     per_page: usize,
-) -> (StatusCode, Json<ApiSuccess<Value>>) {
-    let (sliced, meta): (Vec<T>, PaginationMeta) = paginate_slice(items, page, per_page);
-    let mut map = serde_json::Map::new();
-    map.insert(key.to_string(), json!(sliced));
-    map.insert("meta".to_string(), json!(meta));
-    ok_response("Records retrieved successfully.", Value::Object(map))
+) -> (StatusCode, Json<ApiResponse<Value>>) {
+    paginated_envelope_with_select(key, items, page, per_page, None)
+}
+
+pub fn paginated_envelope_with_select<T: Serialize + Clone>(
+    key: &str,
+    items: Vec<T>,
+    page: usize,
+    per_page: usize,
+    select: Option<&str>,
+) -> (StatusCode, Json<ApiResponse<Value>>) {
+    let paged = PagedResult::from_slice(items, page, per_page);
+    ResultBuilder::paged(key, paged).select(select).build()
 }
 
 #[derive(Debug, Default)]
@@ -68,35 +53,33 @@ pub struct ParsedListQuery {
     pub tenant_id: Option<Uuid>,
     pub ip_pool_id: Option<Uuid>,
     pub search: Option<String>,
+    pub select: Option<String>,
+    pub sort: Option<String>,
     pub trash: TrashFilter,
 }
 
 impl ParsedListQuery {
     pub fn from_raw(params: &HashMap<String, String>) -> Self {
-        let page = params
-            .get("page[number]")
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(1);
-        let per_page = params
-            .get("page[size]")
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(20);
-        let tenant_id = params
-            .get("filter[tenantId]")
+        let opts = JsonApiQueryOptions::from_raw(params);
+        let tenant_id = opts
+            .filter
+            .get("tenantId")
             .and_then(|s| Uuid::parse_str(s).ok());
-        let ip_pool_id = params
-            .get("filter[ipPoolId]")
+        let ip_pool_id = opts
+            .filter
+            .get("ipPoolId")
             .and_then(|s| Uuid::parse_str(s).ok());
-        let search = params.get("filter[search]").cloned();
-        let trash = TrashFilter::from_query(params.get("trash").map(|s| s.as_str()));
+        let search = opts.filter.get("search").cloned();
 
         Self {
-            page,
-            per_page,
+            page: opts.page_number,
+            per_page: opts.page_size,
             tenant_id,
             ip_pool_id,
             search,
-            trash,
+            select: opts.select,
+            sort: opts.sort,
+            trash: opts.trash,
         }
     }
 }
@@ -112,82 +95,42 @@ impl From<AppError> for HttpError {
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         match self.0 {
-            AppError::Unauthorized(msg) => (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({
-                    "success": false,
-                    "code": 401,
-                    "message": msg
-                })),
-            )
-                .into_response(),
-            AppError::Forbidden(msg) => (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "success": false,
-                    "code": 403,
-                    "message": msg
-                })),
-            )
-                .into_response(),
-            AppError::NotFound(msg) => (
+            AppError::Unauthorized(msg) => {
+                ResultBuilder::error(StatusCode::UNAUTHORIZED, msg)
+                    .build()
+                    .into_response()
+            }
+            AppError::Forbidden(msg) => {
+                ResultBuilder::error(StatusCode::FORBIDDEN, msg)
+                    .build()
+                    .into_response()
+            }
+            AppError::NotFound(msg) => ResultBuilder::error(
                 StatusCode::NOT_FOUND,
-                Json(json!({
-                    "success": false,
-                    "code": 404,
-                    "message": format!("{} not found.", msg)
-                })),
+                format!("{} not found.", msg),
             )
-                .into_response(),
-            AppError::Validation(errors) => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({
-                    "success": false,
-                    "code": 422,
-                    "message": "One or more validation errors occurred.",
-                    "errors": errors
-                })),
-            )
-                .into_response(),
-            AppError::DependencyConflict { dependent_tables } => (
-                StatusCode::CONFLICT,
-                Json(json!({
-                    "success": false,
-                    "code": 409,
-                    "message": "Cannot delete this record because it is referenced by active records in dependent tables.",
-                    "data": {
-                        "dependentTables": dependent_tables
-                    }
-                })),
-            )
-                .into_response(),
-            AppError::QuotaExceeded(msg) => (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(json!({
-                    "success": false,
-                    "code": 429,
-                    "message": msg
-                })),
-            )
-                .into_response(),
-            AppError::Conflict(msg) => (
-                StatusCode::CONFLICT,
-                Json(json!({
-                    "success": false,
-                    "code": 409,
-                    "message": msg
-                })),
-            )
-                .into_response(),
-            AppError::Internal(msg) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({
-                    "success": false,
-                    "code": 500,
-                    "message": msg
-                })),
-            )
-                .into_response(),
+            .build()
+            .into_response(),
+            AppError::Validation(errors) => {
+                ResultBuilder::validation_error(errors)
+                    .build()
+                    .into_response()
+            }
+            AppError::QuotaExceeded(msg) => {
+                ResultBuilder::error(StatusCode::TOO_MANY_REQUESTS, msg)
+                    .build()
+                    .into_response()
+            }
+            AppError::Conflict(msg) => {
+                ResultBuilder::error(StatusCode::CONFLICT, msg)
+                    .build()
+                    .into_response()
+            }
+            AppError::Internal(msg) => {
+                ResultBuilder::error(StatusCode::INTERNAL_SERVER_ERROR, msg)
+                    .build()
+                    .into_response()
+            }
         }
     }
 }
