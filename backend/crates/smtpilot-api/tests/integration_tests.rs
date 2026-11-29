@@ -12,8 +12,9 @@ use smtpilot_api::{
     state::{Adapters, AppState, Repositories},
 };
 use smtpilot_domain::{
-    AppError, AuthenticatedSubject, DnsInspector, DomainDnsReport, IpReputationReport, SendingIp,
-    TokenAuthenticator,
+    AppError, AuthenticatedSubject, CertbotInstallResult, CertbotIssueInput, CertbotIssueResult,
+    CertbotManager, CertbotStatus, DnsInspector, DomainDnsReport, IpReputationReport,
+    PanelDomainDnsReport, SendingIp, TokenAuthenticator,
 };
 use smtpilot_infrastructure::{
     Argon2PasswordHasher, BearerStubAuthenticator, DryRunOrSmtpTransport, Hs256TokenService,
@@ -50,6 +51,81 @@ impl DnsInspector for MockDnsInspector {
             mx_records: vec![format!("10 mail.{}", domain)],
         }
     }
+
+    async fn inspect_panel_domain(
+        &self,
+        domain: &str,
+        expected_ip: Option<&str>,
+    ) -> PanelDomainDnsReport {
+        let points = !domain.starts_with("bad.");
+        let ip = expected_ip.unwrap_or("203.0.113.10").to_string();
+        PanelDomainDnsReport {
+            domain: domain.to_string(),
+            expected_ip: expected_ip.map(str::to_string),
+            resolved_ips: if points { vec![ip] } else { vec!["198.51.100.99".to_string()] },
+            ns_records: if points {
+                vec!["ns1.smtpilot.test".to_string(), "ns2.smtpilot.test".to_string()]
+            } else {
+                vec![]
+            },
+            points_to_server: points,
+            can_switch_to_domain: points,
+        }
+    }
+}
+
+struct MockCertbotManager {
+    installed: std::sync::Mutex<bool>,
+}
+
+impl MockCertbotManager {
+    fn new() -> Self {
+        Self {
+            installed: std::sync::Mutex::new(false),
+        }
+    }
+}
+
+#[async_trait]
+impl CertbotManager for MockCertbotManager {
+    async fn check_status(&self) -> CertbotStatus {
+        let installed = *self.installed.lock().unwrap();
+        CertbotStatus {
+            installed,
+            version: if installed {
+                Some("certbot 2.11.0".to_string())
+            } else {
+                None
+            },
+        }
+    }
+
+    async fn install_certbot(&self) -> Result<CertbotInstallResult, AppError> {
+        *self.installed.lock().unwrap() = true;
+        Ok(CertbotInstallResult {
+            installed: true,
+            version: Some("certbot 2.11.0".to_string()),
+            output: "Installed mock certbot 2.11.0".to_string(),
+        })
+    }
+
+    async fn issue_certificate(
+        &self,
+        input: &CertbotIssueInput,
+    ) -> Result<CertbotIssueResult, AppError> {
+        if !*self.installed.lock().unwrap() {
+            return Err(AppError::validation_single(
+                "certbot",
+                "Certbot is not installed.",
+            ));
+        }
+        Ok(CertbotIssueResult {
+            domain: input.domain.clone(),
+            privkey_path: format!("/etc/letsencrypt/live/{}/privkey.pem", input.domain),
+            fullchain_path: format!("/etc/letsencrypt/live/{}/fullchain.pem", input.domain),
+            output: format!("Successfully received certificate for {}", input.domain),
+        })
+    }
 }
 
 fn test_adapters() -> Adapters {
@@ -63,6 +139,7 @@ fn test_adapters() -> Adapters {
         authorizer: Arc::new(SubjectPermissionAuthorizer),
         password_hasher: Arc::new(Argon2PasswordHasher),
         token_service: Arc::new(Hs256TokenService::from_env()),
+        certbot: Arc::new(MockCertbotManager::new()),
     }
 }
 
@@ -878,7 +955,7 @@ async fn registry_sync_populates_tables_and_resyncs_cleanly() {
         .list_endpoints_with_permissions()
         .await
         .unwrap();
-    assert_eq!(items.len(), 44);
+    assert_eq!(items.len(), 56);
     let tenant_show = items
         .iter()
         .find(|i| i.endpoint.method == "get" && i.endpoint.path == "^api/v1/tenants/[^/]+$")
@@ -906,7 +983,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(first.created, "[memory] first bootstrap creates admin");
-    assert_eq!(first.assigned_permissions_count, 40);
+    assert_eq!(first.assigned_permissions_count, 52);
 
     let second = mem_state
         .bootstrap_ags_access(
@@ -920,7 +997,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .expect("bootstrap result");
     assert!(!second.created, "[memory] ignores duplicate by email");
     assert_eq!(second.user_id, first.user_id);
-    assert_eq!(second.assigned_permissions_count, 40);
+    assert_eq!(second.assigned_permissions_count, 52);
 
     let third = mem_state
         .bootstrap_ags_access(
@@ -950,7 +1027,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(created_email_only.created);
-    assert_eq!(created_email_only.assigned_permissions_count, 40);
+    assert_eq!(created_email_only.assigned_permissions_count, 52);
 
     // 3. Postgres backend when TEST_DATABASE_URL is set
     if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
@@ -986,7 +1063,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .unwrap()
                 .expect("pg bootstrap");
             assert!(pg_first.created, "[postgres] first bootstrap creates admin");
-            assert_eq!(pg_first.assigned_permissions_count, 40);
+            assert_eq!(pg_first.assigned_permissions_count, 52);
 
             let pg_second = pg_state
                 .bootstrap_ags_access(
@@ -1000,7 +1077,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .expect("pg bootstrap");
             assert!(!pg_second.created, "[postgres] ignores duplicate by email");
             assert_eq!(pg_second.user_id, pg_first.user_id);
-            assert_eq!(pg_second.assigned_permissions_count, 40);
+            assert_eq!(pg_second.assigned_permissions_count, 52);
         }
     }
 }
@@ -1272,6 +1349,393 @@ async fn one_click_auth_forgot_password_and_me_flow() {
             ));
             let pg_state = AppState::from_parts(pg_repos, pg_adapters);
             verify_one_click_auth_for_state("postgres", pg_state).await;
+        }
+    }
+}
+
+async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
+    state.sync_registered_endpoints().await.unwrap();
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../registries");
+    state
+        .bootstrap_ags_access(
+            &dir,
+            Some("superadmin".to_string()),
+            Some("admin@smtpilot.local".to_string()),
+            Some("Admin@123456".to_string()),
+        )
+        .await
+        .unwrap();
+
+    let inserted_first = state.bootstrap_settings(&dir).await.unwrap();
+    assert!(inserted_first > 0, "[{backend}] seeds settings.json");
+    let inserted_second = state.bootstrap_settings(&dir).await.unwrap();
+    assert_eq!(inserted_second, 0, "[{backend}] ignores existing setting keys");
+
+    let app = build_router(state);
+
+    let (status, login_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "superadmin", "password": "Admin@123456" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] admin login");
+    let admin_header = format!("Bearer {}", login_res["data"]["token"].as_str().unwrap());
+
+    // 1. List settings filtered by category=dns, seo, ssl
+    let (status, dns_list) =
+        send_req_with_auth(&app, "GET", "/api/v1/settings?category=dns", None, Some(&admin_header))
+            .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] list dns settings");
+    assert!(dns_list["data"]["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["category"] == "dns"));
+
+    let (status, seo_list) =
+        send_req_with_auth(&app, "GET", "/api/v1/settings?category=seo", None, Some(&admin_header))
+            .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] list seo settings");
+    assert!(!seo_list["data"]["settings"].as_array().unwrap().is_empty());
+
+    let (status, ssl_list) =
+        send_req_with_auth(&app, "GET", "/api/v1/settings?category=ssl", None, Some(&admin_header))
+            .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] list ssl settings");
+    let ssl_mode_id = ssl_list["data"]["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "ssl.mode")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 2. Live general.allow_registration=false blocks new user registration
+    let (status, gen_list) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/settings?category=general",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let allow_reg_id = gen_list["data"]["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "general.allow_registration")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/settings/{allow_reg_id}"),
+        Some(json!({ "value": "false" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "blocked_new_user", "password": "SecretPassword1" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "[{backend}] registration disabled");
+
+    // 3. CRUD: create, patch, delete (204 then 404)
+    let (status, created) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/settings",
+        Some(json!({
+            "category": "general",
+            "title": "Custom Banner",
+            "key": "general.custom_banner",
+            "value": "Hello",
+            "meta": { "inputType": "text" }
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "[{backend}] create setting");
+    let setting_id = created["data"]["setting"]["id"].as_str().unwrap();
+
+    let (status, patched) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/settings/{setting_id}"),
+        Some(json!({ "value": "Updated" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] patch setting");
+    assert_eq!(patched["data"]["setting"]["value"], "Updated");
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/settings/{setting_id}"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "[{backend}] delete setting 204");
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/settings/{setting_id}"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "[{backend}] repeat delete 404");
+
+    // 4. DNS verification & switch_to_domain locks domain and creates domain + Stalwart DNS records
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/settings/dns/switch-to-domain",
+        Some(json!({ "domain": "bad.smtpilot.test", "serverIp": "203.0.113.10" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, switched) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/settings/dns/switch-to-domain",
+        Some(json!({ "domain": "panel.smtpilot.test", "serverIp": "203.0.113.10" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] switch to domain");
+    assert_eq!(switched["data"]["domain"]["domain"], "panel.smtpilot.test");
+    assert_eq!(switched["data"]["domain"]["adminPermit"], true);
+    let dns_records = switched["data"]["dnsRecords"].as_array().unwrap();
+    assert_eq!(dns_records.len(), 9, "[{backend}] 9 Stalwart-style DNS records generated");
+
+    // Repeated switch_to_domain is rejected with 422 because panel domain is locked
+    let locked_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/settings/dns/switch-to-domain")
+        .header("host", "panel.smtpilot.test:1234")
+        .header("content-type", "application/json")
+        .header("authorization", &admin_header)
+        .body(Body::from(
+            json!({ "domain": "other.smtpilot.test", "serverIp": "203.0.113.10" }).to_string(),
+        ))
+        .unwrap();
+    let locked_resp = app.clone().oneshot(locked_req).await.unwrap();
+    assert_eq!(
+        locked_resp.status(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "[{backend}] domain locked"
+    );
+
+    // 5. List /api/v1/domains and /api/v1/domains/{id}/dns-records
+    let domain_id = switched["data"]["domain"]["id"].as_str().unwrap();
+    let doms_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/domains")
+        .header("host", "panel.smtpilot.test:1234")
+        .header("authorization", &admin_header)
+        .body(Body::empty())
+        .unwrap();
+    let doms_resp = app.clone().oneshot(doms_req).await.unwrap();
+    assert_eq!(doms_resp.status(), StatusCode::OK);
+    let doms_bytes = axum::body::to_bytes(doms_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let doms_res: Value = serde_json::from_slice(&doms_bytes).unwrap();
+    assert_eq!(doms_res["data"]["domains"].as_array().unwrap().len(), 1);
+
+    let recs_req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/domains/{domain_id}/dns-records"))
+        .header("host", "panel.smtpilot.test:1234")
+        .header("authorization", &admin_header)
+        .body(Body::empty())
+        .unwrap();
+    let recs_resp = app.clone().oneshot(recs_req).await.unwrap();
+    assert_eq!(recs_resp.status(), StatusCode::OK);
+    let recs_bytes = axum::body::to_bytes(recs_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let recs_res: Value = serde_json::from_slice(&recs_bytes).unwrap();
+    assert_eq!(recs_res["data"]["dnsRecords"].as_array().unwrap().len(), 9);
+
+    // 6. SSL / Certbot flow (switch ssl.mode=internal, check status, install, issue)
+    let mode_req = Request::builder()
+        .method("PATCH")
+        .uri(format!("/api/v1/settings/{ssl_mode_id}"))
+        .header("host", "panel.smtpilot.test:1234")
+        .header("content-type", "application/json")
+        .header("authorization", &admin_header)
+        .body(Body::from(json!({ "value": "internal" }).to_string()))
+        .unwrap();
+    let mode_resp = app.clone().oneshot(mode_req).await.unwrap();
+    assert_eq!(mode_resp.status(), StatusCode::OK);
+
+    let cb_status_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/settings/ssl/certbot-status")
+        .header("host", "panel.smtpilot.test:1234")
+        .header("authorization", &admin_header)
+        .body(Body::empty())
+        .unwrap();
+    let cb_status_resp = app.clone().oneshot(cb_status_req).await.unwrap();
+    assert_eq!(cb_status_resp.status(), StatusCode::OK);
+    let cb_status_bytes = axum::body::to_bytes(cb_status_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let cb_status: Value = serde_json::from_slice(&cb_status_bytes).unwrap();
+    assert_eq!(cb_status["data"]["certbot"]["installed"], false);
+
+    let cb_inst_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/settings/ssl/install-certbot")
+        .header("host", "panel.smtpilot.test:1234")
+        .header("authorization", &admin_header)
+        .body(Body::empty())
+        .unwrap();
+    let cb_inst_resp = app.clone().oneshot(cb_inst_req).await.unwrap();
+    assert_eq!(cb_inst_resp.status(), StatusCode::OK);
+    let cb_inst_bytes = axum::body::to_bytes(cb_inst_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let cb_inst: Value = serde_json::from_slice(&cb_inst_bytes).unwrap();
+    assert_eq!(cb_inst["data"]["certbot"]["installed"], true);
+
+    let ssl_issue_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/settings/ssl/issue")
+        .header("host", "panel.smtpilot.test:1234")
+        .header("content-type", "application/json")
+        .header("authorization", &admin_header)
+        .body(Body::from(
+            json!({
+                "email": "ops@panel.smtpilot.test",
+                "agreeTos": true,
+                "challengeMethod": "standalone"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let ssl_issue_resp = app.clone().oneshot(ssl_issue_req).await.unwrap();
+    assert_eq!(ssl_issue_resp.status(), StatusCode::OK, "[{backend}] issue SSL");
+    let ssl_issue_bytes = axum::body::to_bytes(ssl_issue_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let ssl_issue: Value = serde_json::from_slice(&ssl_issue_bytes).unwrap();
+    assert_eq!(
+        ssl_issue["data"]["ssl"]["privkeyPath"],
+        "/etc/letsencrypt/live/panel.smtpilot.test/privkey.pem"
+    );
+
+    let doms_after_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/domains")
+        .header("host", "panel.smtpilot.test:1234")
+        .header("authorization", &admin_header)
+        .body(Body::empty())
+        .unwrap();
+    let doms_after_resp = app.clone().oneshot(doms_after_req).await.unwrap();
+    assert_eq!(doms_after_resp.status(), StatusCode::OK);
+    let doms_after_bytes = axum::body::to_bytes(doms_after_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let doms_after_ssl: Value = serde_json::from_slice(&doms_after_bytes).unwrap();
+    assert_eq!(doms_after_ssl["data"]["domains"][0]["sslStatus"], "valid");
+
+    // 7. Host enforcement: /api/v1/health bypasses, other IP host requests return 403, domain host allowed
+    let health_ip_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/health")
+        .header("host", "203.0.113.10:1234")
+        .body(Body::empty())
+        .unwrap();
+    let health_ip_resp = app.clone().oneshot(health_ip_req).await.unwrap();
+    assert_eq!(health_ip_resp.status(), StatusCode::OK, "[{backend}] health bypasses lock");
+
+    let ip_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/settings")
+        .header("host", "203.0.113.10:1234")
+        .header("authorization", &admin_header)
+        .body(Body::empty())
+        .unwrap();
+    let ip_resp = app.clone().oneshot(ip_req).await.unwrap();
+    assert_eq!(ip_resp.status(), StatusCode::FORBIDDEN, "[{backend}] IP host blocked");
+
+    let robots_req = Request::builder()
+        .method("GET")
+        .uri("/robots.txt")
+        .header("host", "panel.smtpilot.test:1234")
+        .body(Body::empty())
+        .unwrap();
+    let robots_resp = app.clone().oneshot(robots_req).await.unwrap();
+    assert_eq!(robots_resp.status(), StatusCode::OK, "[{backend}] robots.txt");
+
+    let sitemap_req = Request::builder()
+        .method("GET")
+        .uri("/sitemap.xml")
+        .header("host", "panel.smtpilot.test:1234")
+        .body(Body::empty())
+        .unwrap();
+    let sitemap_resp = app.oneshot(sitemap_req).await.unwrap();
+    assert_eq!(sitemap_resp.status(), StatusCode::OK, "[{backend}] sitemap.xml");
+}
+
+#[tokio::test]
+async fn settings_seed_crud_dns_verify_and_domain_lock() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let mem_repos = Repositories::from_store(mem_store);
+    let mut mem_adapters = test_adapters();
+    mem_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        mem_adapters.token_service.clone(),
+        mem_repos.users.clone(),
+    ));
+    let mem_state = AppState::from_parts(mem_repos, mem_adapters);
+    verify_settings_flow_for_state("memory", mem_state).await;
+
+    if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
+        if !admin_url.trim().is_empty() {
+            let db_name = format!("smtpilot_test_{}", Uuid::new_v4().simple());
+            let admin_pool = PgPoolOptions::new()
+                .max_connections(2)
+                .connect(&admin_url)
+                .await
+                .unwrap();
+            sqlx::query(&format!(r#"CREATE DATABASE "{}""#, db_name))
+                .execute(&admin_pool)
+                .await
+                .unwrap();
+            admin_pool.close().await;
+
+            let test_url = replace_db_name(&admin_url, &db_name);
+            let pg_store = PgStore::connect(&test_url, 5).await.unwrap();
+            pg_store.run_migrations().await.unwrap();
+            let pg_repos = Repositories::from_store(Arc::new(pg_store));
+            let mut pg_adapters = test_adapters();
+            pg_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+                pg_adapters.token_service.clone(),
+                pg_repos.users.clone(),
+            ));
+            let pg_state = AppState::from_parts(pg_repos, pg_adapters);
+            verify_settings_flow_for_state("postgres", pg_state).await;
         }
     }
 }

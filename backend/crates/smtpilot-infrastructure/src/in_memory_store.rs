@@ -7,11 +7,13 @@ use uuid::Uuid;
 
 use smtpilot_domain::{
     AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, ApiKey, ApiKeyRepository,
-    AppError, EmailMessage, EmailMessageRepository, EndpointRecord, EndpointRegistryRepository,
-    EndpointSyncItem, EndpointWithPermissions, InboundEvent, InboundEventRepository, IpPool,
-    IpPoolRepository, PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingDomain,
-    SendingDomainRepository, SendingIp, SendingIpRepository, Suppression, SuppressionRepository,
-    Tenant, TenantRepository, TrashFilter, User, UserRepository, UserStatus, WebhookEndpoint,
+    AppError, DomainDnsRecord, EmailMessage, EmailMessageRepository, EndpointRecord,
+    EndpointRegistryRepository, EndpointSyncItem, EndpointWithPermissions, InboundEvent,
+    InboundEventRepository, IpPool, IpPoolRepository, ManagedDomain, ManagedDomainRepository,
+    PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingDomain,
+    SendingDomainRepository, SendingIp, SendingIpRepository, Setting, SettingCategory,
+    SettingRepository, SettingSeedItem, Suppression, SuppressionRepository, Tenant,
+    TenantRepository, TrashFilter, User, UserRepository, UserStatus, WebhookEndpoint,
     WebhookEndpointRepository,
 };
 
@@ -36,6 +38,9 @@ struct StoreData {
     permission_role: HashMap<Uuid, Vec<Uuid>>,
     role_user: HashMap<Uuid, Vec<Uuid>>,
     permission_user: HashMap<Uuid, Vec<Uuid>>,
+    settings: HashMap<Uuid, Setting>,
+    managed_domains: HashMap<Uuid, ManagedDomain>,
+    domain_dns_records: HashMap<Uuid, DomainDnsRecord>,
 }
 
 #[derive(Clone)]
@@ -803,5 +808,186 @@ impl UserRepository for InMemoryStore {
         permissions.dedup();
 
         Ok((roles, permissions))
+    }
+}
+
+#[async_trait]
+impl SettingRepository for InMemoryStore {
+    async fn list(
+        &self,
+        category: Option<SettingCategory>,
+        trash: TrashFilter,
+    ) -> Result<Vec<Setting>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<Setting> = guard
+            .settings
+            .values()
+            .filter(|s| match trash {
+                TrashFilter::ActiveOnly => s.deleted_at.is_none(),
+                TrashFilter::TrashOnly => s.deleted_at.is_some(),
+                TrashFilter::All => true,
+            })
+            .filter(|s| category.is_none_or(|cat| s.category == cat))
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| {
+            a.category
+                .as_str()
+                .cmp(b.category.as_str())
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        Ok(items)
+    }
+
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<Setting>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .settings
+            .get(&id)
+            .filter(|s| s.deleted_at.is_none())
+            .cloned())
+    }
+
+    async fn find_active_by_key(&self, key: &str) -> Result<Option<Setting>, AppError> {
+        let trimmed = key.trim();
+        let guard = self.inner.read().await;
+        Ok(guard
+            .settings
+            .values()
+            .find(|s| s.deleted_at.is_none() && s.key == trimmed)
+            .cloned())
+    }
+
+    async fn save(&self, setting: Setting) -> Result<Setting, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.settings.insert(setting.id, setting.clone());
+        Ok(setting)
+    }
+
+    async fn seed_ignore_existing(&self, items: &[SettingSeedItem]) -> Result<usize, AppError> {
+        let mut guard = self.inner.write().await;
+        let now = Utc::now();
+        let mut inserted = 0usize;
+
+        for item in items {
+            let exists = guard
+                .settings
+                .values()
+                .any(|s| s.deleted_at.is_none() && s.key == item.key);
+            if exists {
+                continue;
+            }
+            let id = Uuid::new_v4();
+            let meta = if item.meta.is_null() {
+                serde_json::json!({})
+            } else {
+                item.meta.clone()
+            };
+            guard.settings.insert(
+                id,
+                Setting {
+                    id,
+                    category: item.category,
+                    title: item.title.clone(),
+                    key: item.key.clone(),
+                    value: item.value.clone(),
+                    meta,
+                    created_at: now,
+                    updated_at: now,
+                    deleted_at: None,
+                },
+            );
+            inserted += 1;
+        }
+
+        Ok(inserted)
+    }
+}
+
+#[async_trait]
+impl ManagedDomainRepository for InMemoryStore {
+    async fn list_domains(
+        &self,
+        user_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<ManagedDomain>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<ManagedDomain> = guard
+            .managed_domains
+            .values()
+            .filter(|d| match trash {
+                TrashFilter::ActiveOnly => d.deleted_at.is_none(),
+                TrashFilter::TrashOnly => d.deleted_at.is_some(),
+                TrashFilter::All => true,
+            })
+            .filter(|d| user_id.is_none_or(|uid| d.user_id == uid))
+            .cloned()
+            .collect();
+        items.sort_by_key(|d| std::cmp::Reverse(d.created_at));
+        Ok(items)
+    }
+
+    async fn find_domain_by_id(&self, id: Uuid) -> Result<Option<ManagedDomain>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .managed_domains
+            .get(&id)
+            .filter(|d| d.deleted_at.is_none())
+            .cloned())
+    }
+
+    async fn find_active_domain_by_name(
+        &self,
+        domain: &str,
+    ) -> Result<Option<ManagedDomain>, AppError> {
+        let trimmed = domain.trim();
+        let guard = self.inner.read().await;
+        Ok(guard
+            .managed_domains
+            .values()
+            .find(|d| d.deleted_at.is_none() && d.domain.eq_ignore_ascii_case(trimmed))
+            .cloned())
+    }
+
+    async fn save_domain(&self, domain: ManagedDomain) -> Result<ManagedDomain, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.managed_domains.insert(domain.id, domain.clone());
+        Ok(domain)
+    }
+
+    async fn list_dns_records(
+        &self,
+        domain_id: Uuid,
+        trash: TrashFilter,
+    ) -> Result<Vec<DomainDnsRecord>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<DomainDnsRecord> = guard
+            .domain_dns_records
+            .values()
+            .filter(|r| r.domain_id == domain_id)
+            .filter(|r| match trash {
+                TrashFilter::ActiveOnly => r.deleted_at.is_none(),
+                TrashFilter::TrashOnly => r.deleted_at.is_some(),
+                TrashFilter::All => true,
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.name.cmp(&b.name)));
+        Ok(items)
+    }
+
+    async fn replace_dns_records(
+        &self,
+        domain_id: Uuid,
+        records: Vec<DomainDnsRecord>,
+    ) -> Result<Vec<DomainDnsRecord>, AppError> {
+        let mut guard = self.inner.write().await;
+        guard
+            .domain_dns_records
+            .retain(|_, r| r.domain_id != domain_id);
+        for rec in &records {
+            guard.domain_dns_records.insert(rec.id, rec.clone());
+        }
+        Ok(records)
     }
 }

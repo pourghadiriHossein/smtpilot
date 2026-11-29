@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Languages, Mail, Moon, Radio, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, Languages, Moon, Radio, Sun } from "lucide-react";
 import { translations, type Lang } from "../i18n/translations";
 import type { Theme } from "../hooks/useTheme";
+import { BrandLogo } from "./BrandLogo";
 import { NetworkCanvas } from "./NetworkCanvas";
 
 interface LandingPageProps {
@@ -55,14 +56,7 @@ export function LandingPage({
 
       {/* Top Bar */}
       <header className="relative z-10 w-full max-w-6xl mx-auto px-6 py-5 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shadow-sm">
-            <Mail className="w-6 h-6" />
-          </div>
-          <div>
-            <span className="text-xl font-bold tracking-tight">{t.brand}</span>
-          </div>
-        </div>
+        <BrandLogo size="md" />
 
         <div className="flex items-center gap-2">
           <button

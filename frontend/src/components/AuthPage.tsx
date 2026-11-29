@@ -18,6 +18,7 @@ import { translations, type Lang } from "../i18n/translations";
 import type { Theme } from "../hooks/useTheme";
 import { api, ApiError, setStoredToken } from "../services/api";
 import type { AuthUser } from "../types/api";
+import { BrandLogo } from "./BrandLogo";
 import { NetworkCanvas } from "./NetworkCanvas";
 
 interface AuthPageProps {
@@ -138,12 +139,7 @@ export function AuthPage({
       <main className="relative z-10 flex-1 flex items-center justify-center px-6 pb-12">
         <div className="w-full max-w-md rounded-3xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 shadow-2xl shadow-emerald-950/10 dark:shadow-emerald-950/40 backdrop-blur-xl p-7 sm:p-8 space-y-6">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                <Mail className="w-5 h-5" />
-              </div>
-              <span className="text-lg font-bold">{t.brand}</span>
-            </div>
+            <BrandLogo size="sm" />
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
               <Sparkles className="w-3 h-3" />
               {t.auth.badge}

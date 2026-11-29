@@ -69,10 +69,26 @@ pub struct DomainDnsReport {
     pub mx_records: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelDomainDnsReport {
+    pub domain: String,
+    pub expected_ip: Option<String>,
+    pub resolved_ips: Vec<String>,
+    pub ns_records: Vec<String>,
+    pub points_to_server: bool,
+    pub can_switch_to_domain: bool,
+}
+
 #[async_trait]
 pub trait DnsInspector: Send + Sync {
     async fn inspect_ip(&self, ip_address: &str, ehlo_hostname: &str) -> IpReputationReport;
     async fn inspect_domain(&self, domain: &str, dkim_selector: &str) -> DomainDnsReport;
+    async fn inspect_panel_domain(
+        &self,
+        domain: &str,
+        expected_ip: Option<&str>,
+    ) -> PanelDomainDnsReport;
 }
 
 #[derive(Debug, Clone)]
@@ -135,4 +151,43 @@ pub trait PasswordHasher: Send + Sync {
 pub trait TokenService: Send + Sync {
     fn issue_token(&self, user_id: Uuid) -> Result<String, AppError>;
     fn verify_token(&self, token: &str) -> Result<Uuid, AppError>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CertbotStatus {
+    pub installed: bool,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CertbotInstallResult {
+    pub installed: bool,
+    pub version: Option<String>,
+    pub output: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CertbotIssueInput {
+    pub domain: String,
+    pub email: String,
+    pub challenge_method: String,
+    pub webroot: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CertbotIssueResult {
+    pub domain: String,
+    pub privkey_path: String,
+    pub fullchain_path: String,
+    pub output: String,
+}
+
+#[async_trait]
+pub trait CertbotManager: Send + Sync {
+    async fn check_status(&self) -> CertbotStatus;
+    async fn install_certbot(&self) -> Result<CertbotInstallResult, AppError>;
+    async fn issue_certificate(&self, input: &CertbotIssueInput) -> Result<CertbotIssueResult, AppError>;
 }

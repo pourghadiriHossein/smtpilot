@@ -431,6 +431,126 @@
       ],
       "needAuthentication": true,
       "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/settings$",
+      "permission": [
+        "settings.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/settings$",
+      "permission": [
+        "settings.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/settings/dns/verify$",
+      "permission": [
+        "settings.verifyDns"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/settings/dns/switch\\-to\\-domain$",
+      "permission": [
+        "settings.switchToDomain"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/settings/ssl/certbot\\-status$",
+      "permission": [
+        "settings.sslStatus"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/settings/ssl/install\\-certbot$",
+      "permission": [
+        "settings.sslInstall"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/settings/ssl/issue$",
+      "permission": [
+        "settings.sslIssue"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/settings/[^/]+$",
+      "permission": [
+        "settings.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "ags",
+      "path": "^api/v1/settings/[^/]+$",
+      "permission": [
+        "settings.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "ags",
+      "path": "^api/v1/settings/[^/]+$",
+      "permission": [
+        "settings.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/domains$",
+      "permission": [
+        "domains.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/domains/[^/]+/dns\\-records$",
+      "permission": [
+        "domains.dnsRecords"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
     }
   ]
 }

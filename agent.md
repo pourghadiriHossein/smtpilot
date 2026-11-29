@@ -16,10 +16,15 @@ This file serves as the definitive architectural reference for any AI agent work
 - `Permission` (`permissions`, `endpoint_permission`)
 - `User` (`users`)
 - `Role` (`roles`, `role_user`, `permission_user`)
+- `Code` (`codes`)
+- `Setting` (`settings`)
+- `ManagedDomain` (`domains`, `domain_dns_records`)
 
 ## 🚀 API Endpoints (`/api/v1`)
 - `Health`: `GET /api/v1/health`
 - `Auth`: `POST /api/v1/auth/login`, `POST /api/v1/auth/forgot-password`, `GET /api/v1/auth/me`
+- `Settings`: `GET|POST /api/v1/settings`, `GET|PATCH|DELETE /api/v1/settings/{id}`, `POST /api/v1/settings/dns/verify`, `POST /api/v1/settings/dns/switch-to-domain`, `GET /api/v1/settings/ssl/certbot-status`, `POST /api/v1/settings/ssl/install-certbot`, `POST /api/v1/settings/ssl/issue`
+- `Domains`: `GET /api/v1/domains`, `GET /api/v1/domains/{id}/dns-records`
 - `Dashboard`: `GET /api/v1/dashboard/stats`
 - `Tenants`: `GET|POST /api/v1/tenants`, `GET|PATCH|DELETE /api/v1/tenants/{id}`
 - `ApiKeys`: `GET|POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}`
@@ -46,6 +51,16 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **SEO/SSR Meta Injection, SSL/Certbot Management, `domains` & `domain_dns_records` (2026-11-29)**:
+  - Added migration `backend/migrations/20261129000003_AddSeoSslCategoriesAndDomainsTables.sql` (`seo` & `ssl` setting categories, `domains` table, `domain_dns_records` table with `jsonb` `meta`).
+  - Wired `seo.*` & `ssl.*` in `backend/registries/settings.json`, `SystemCertbotManager` (`smtpilot-infrastructure/src/certbot.rs`), live `general.allow_registration` in `AuthService`, immutable `dns.panel_domain` lock + auto-provisioning of `domains` & 9 Stalwart-style `domain_dns_records` on `switch_to_domain`, CLI `reset-host-lock`, `/api/v1/health` host-lock bypass, and SSR HTML meta injection + `/robots.txt` + `/sitemap.xml` in `smtpilot-api/src/lib.rs`.
+- **AGS `settings` Table, `settings.json` Seeding, DNS/Domain Switch & Port 1234 Unified Serving (2026-11-29)**:
+  - Added migration `backend/migrations/20261129000002_CreateSettingsTable.sql`, `backend/registries/settings.json` (hot-reloadable defaults seeded with `ON CONFLICT DO NOTHING` on `key`), `SettingCategory` enum, `Setting` entity, `SettingRepository`, and `SettingService` (`smtpilot-application/src/setting_service.rs`).
+  - Added `DnsInspector::inspect_panel_domain` (`dig` A + NS) and `host_enforcement_middleware` (blocks direct IP `Host` requests with `403` once `dns.enforce_domain_only=true`).
+  - Switched default `HTTP_PORT` to `1234`, wired `ServeDir` SPA fallback for `frontend/dist` in `smtpilot-api/src/lib.rs`, and added `SettingsPanel.tsx` (category tabs, full CRUD, and IP-to-Domain NS verification/switch) in `AdminDashboard.tsx`.
+- **AGS `codes` Table & Lowercase Enums (2026-11-29)**:
+  - Added migration `backend/migrations/20261129000001_CreateCodesTable.sql` (`codes` table with `user_id` nullable FK to `users`, `destination`, `ip`, `language`, `type`, `value`, `expired_at`, `used_at`, `status`, timestamps, `deleted_at`, and partial indexes on `user_id` and `destination`).
+  - Added `Language` (`en`, `fa`), `CodeType` (`email`, `sms`), and `CodeStatus` (`valid`, `invalid`) lowercase enums in `smtpilot-domain/src/enums.rs` and `Code` entity in `smtpilot-domain/src/entities.rs`.
 - **Per-Entity Controllers Refactoring (2026-11-28)**:
   - Split monolithic `smtpilot-api/src/controllers.rs` into per-entity modules under `smtpilot-api/src/controllers/` (`health`, `auth`, `dashboard`, `tenants`, `api_keys`, `ip_pools`, `sending_ips`, `sending_domains`, `email_messages`, `suppressions`, `webhook_endpoints`, `inbound_events`), each owning its thin handlers and `register(EndpointRegistry)` definition, orchestrated via `controllers::register_all`.
 - **One-Click AGS Auth, User Verification Columns, Light/Dark Frontend & Role-Based Dashboards (2026-11-28)**:

@@ -1,12 +1,14 @@
 pub mod api_keys;
 pub mod auth;
 pub mod dashboard;
+pub mod domains;
 pub mod email_messages;
 pub mod health;
 pub mod inbound_events;
 pub mod ip_pools;
 pub mod sending_domains;
 pub mod sending_ips;
+pub mod settings;
 pub mod suppressions;
 pub mod tenants;
 pub mod webhook_endpoints;
@@ -25,5 +27,7 @@ pub fn register_all(registry: EndpointRegistry) -> EndpointRegistry {
     let registry = email_messages::register(registry);
     let registry = suppressions::register(registry);
     let registry = webhook_endpoints::register(registry);
-    inbound_events::register(registry)
+    let registry = inbound_events::register(registry);
+    let registry = settings::register(registry);
+    domains::register(registry)
 }

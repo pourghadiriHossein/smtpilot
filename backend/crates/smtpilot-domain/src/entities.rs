@@ -2,7 +2,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::enums::{PlatformService, UserStatus};
+use crate::enums::{
+    CodeStatus, CodeType, DnsRecordType, Language, ManagedDomainStatus, PlatformService,
+    SettingCategory, SslStatus, UserStatus,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -322,4 +325,83 @@ pub struct AdminBootstrapResult {
     pub user_id: Uuid,
     pub created: bool,
     pub assigned_permissions_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Code {
+    pub id: Uuid,
+    pub user_id: Option<Uuid>,
+    pub destination: String,
+    pub ip: Option<String>,
+    pub language: Language,
+    #[serde(rename = "type")]
+    pub code_type: CodeType,
+    pub value: String,
+    pub expired_at: Option<DateTime<Utc>>,
+    pub used_at: Option<DateTime<Utc>>,
+    pub status: CodeStatus,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Setting {
+    pub id: Uuid,
+    pub category: SettingCategory,
+    pub title: String,
+    pub key: String,
+    pub value: Option<String>,
+    pub meta: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingSeedItem {
+    pub category: SettingCategory,
+    pub title: String,
+    pub key: String,
+    pub value: Option<String>,
+    #[serde(default)]
+    pub meta: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedDomain {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub domain: String,
+    pub ssl_status: SslStatus,
+    pub privkey_path: Option<String>,
+    pub fullchain_path: Option<String>,
+    pub status: ManagedDomainStatus,
+    pub admin_permit: bool,
+    pub meta: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DomainDnsRecord {
+    pub id: Uuid,
+    pub domain_id: Uuid,
+    #[serde(rename = "type")]
+    pub record_type: DnsRecordType,
+    pub name: String,
+    pub value: Option<String>,
+    pub ttl: Option<i32>,
+    pub is_proxied: bool,
+    pub provider_record_id: Option<String>,
+    pub meta: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }

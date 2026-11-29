@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use std::net::IpAddr;
 use tokio::process::Command;
 
-use smtpilot_domain::{DnsInspector, DomainDnsReport, IpReputationReport};
+use smtpilot_domain::{DnsInspector, DomainDnsReport, IpReputationReport, PanelDomainDnsReport};
 
 const DNSBL_LISTS: &[&str] = &[
     "zen.spamhaus.org",
@@ -144,6 +144,47 @@ impl DnsInspector for SystemDnsInspector {
             dkim_verified,
             dmarc_verified,
             mx_records,
+        }
+    }
+
+    async fn inspect_panel_domain(
+        &self,
+        domain: &str,
+        expected_ip: Option<&str>,
+    ) -> PanelDomainDnsReport {
+        let a_raw = Self::run_dig(&[domain, "A"]).await.unwrap_or_default();
+        let resolved_ips: Vec<String> = a_raw
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && l.parse::<IpAddr>().is_ok())
+            .map(str::to_string)
+            .collect();
+
+        let ns_raw = Self::run_dig(&[domain, "NS"]).await.unwrap_or_default();
+        let ns_records: Vec<String> = ns_raw
+            .lines()
+            .map(|l| l.trim().trim_end_matches('.').to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+
+        let expected = expected_ip
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let points_to_server = match expected.as_deref() {
+            Some(ip) => resolved_ips.iter().any(|r| r == ip),
+            None => !resolved_ips.is_empty(),
+        };
+        let can_switch_to_domain = points_to_server && !ns_records.is_empty();
+
+        PanelDomainDnsReport {
+            domain: domain.to_string(),
+            expected_ip: expected,
+            resolved_ips,
+            ns_records,
+            points_to_server,
+            can_switch_to_domain,
         }
     }
 }

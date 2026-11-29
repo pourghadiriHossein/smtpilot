@@ -1,5 +1,8 @@
+use chrono::Utc;
 use std::path::PathBuf;
+use uuid::Uuid;
 
+use smtpilot_domain::{Setting, SettingCategory, SettingRepository};
 use smtpilot_infrastructure::{PgConnectionConfig, PgStore};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8,6 +11,7 @@ pub enum CliCommand {
     Migrate,
     MigrateFresh { seed: bool, force: bool },
     Seed,
+    ResetHostLock,
     ExtractRegistries { output_dir: Option<String> },
     Help,
 }
@@ -25,6 +29,7 @@ Commands:
     --seed                      Seed demo data after migrations complete
     --force                     Required when APP_ENV=production
   seed                          Seed demo data if tenants table is empty
+  reset-host-lock               Disable domain-only host lock so IP access works again
   extract-registries [OPTIONS]  Write endpoints.json and permissions.json
     --out <DIR>                 Output directory (default: backend/registries)
   help, -h, --help              Print this help message"
@@ -93,6 +98,15 @@ where
                 ));
             }
             Ok(CliCommand::Seed)
+        }
+        "reset-host-lock" => {
+            if rest.len() > 1 {
+                return Err(format!(
+                    "Unexpected argument '{}' for 'reset-host-lock'. Run with --help for usage.",
+                    rest[1]
+                ));
+            }
+            Ok(CliCommand::ResetHostLock)
         }
         "extract-registries" => {
             let mut output_dir = None;
@@ -194,6 +208,39 @@ pub async fn run_db_command(cmd: CliCommand) -> Result<(), String> {
             } else {
                 println!("Database already contains tenants; skipped seeding.");
             }
+        }
+        CliCommand::ResetHostLock => {
+            let store = PgStore::connect_with_config(&pg_cfg)
+                .await
+                .map_err(|e| e.to_string())?;
+            let now = Utc::now();
+            for (key, title, val) in [
+                ("dns.enforce_domain_only", "Enforce Domain-Only Access", "false"),
+                ("dns.access_mode", "Panel Access Mode", "ip"),
+            ] {
+                let mut setting = match store
+                    .find_active_by_key(key)
+                    .await
+                    .map_err(|e| e.to_string())?
+                {
+                    Some(s) => s,
+                    None => Setting {
+                        id: Uuid::new_v4(),
+                        category: SettingCategory::Dns,
+                        title: title.to_string(),
+                        key: key.to_string(),
+                        value: None,
+                        meta: serde_json::json!({}),
+                        created_at: now,
+                        updated_at: now,
+                        deleted_at: None,
+                    },
+                };
+                setting.value = Some(val.to_string());
+                setting.updated_at = now;
+                store.save(setting).await.map_err(|e| e.to_string())?;
+            }
+            println!("Host lock disabled (dns.enforce_domain_only=false, dns.access_mode=ip).");
         }
         CliCommand::Serve | CliCommand::ExtractRegistries { .. } | CliCommand::Help => {}
     }

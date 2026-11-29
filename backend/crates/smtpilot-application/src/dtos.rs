@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use smtpilot_domain::{
-    InboundEventType, IpStatus, PatchField, StreamType, SuppressionReason, TenantStatus,
+    InboundEventType, IpStatus, PatchField, SettingCategory, StreamType, SuppressionReason,
+    TenantStatus,
 };
 use uuid::Uuid;
 
@@ -183,4 +184,60 @@ pub struct DashboardStats {
     pub suppressed_recipients: usize,
     pub inbound_bounces_count: usize,
     pub average_ip_reputation: u8,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSettingDto {
+    pub category: SettingCategory,
+    pub title: String,
+    pub key: String,
+    pub value: Option<String>,
+    pub meta: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettingDto {
+    #[serde(default)]
+    pub category: PatchField<SettingCategory>,
+    #[serde(default)]
+    pub title: PatchField<String>,
+    #[serde(default)]
+    pub key: PatchField<String>,
+    #[serde(default)]
+    pub value: PatchField<String>,
+    #[serde(default)]
+    pub meta: PatchField<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelDomainActionDto {
+    pub domain: Option<String>,
+    pub server_ip: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueSslDto {
+    pub domain: Option<String>,
+    pub email: String,
+    #[serde(default)]
+    pub agree_tos: bool,
+    pub challenge_method: Option<String>,
+    pub webroot: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeoMetadata {
+    pub meta_title: String,
+    pub meta_description: String,
+    pub meta_keywords: String,
+    pub og_image: Option<String>,
+    pub robots: String,
+    pub canonical_url: Option<String>,
+    pub panel_domain: Option<String>,
+    pub protocol: String,
 }

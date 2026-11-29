@@ -1,0 +1,214 @@
+{
+  "settings": [
+    {
+      "category": "general",
+      "title": "Site Name",
+      "key": "general.site_name",
+      "value": "smtpilot",
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "general",
+      "title": "Default Language",
+      "key": "general.default_language",
+      "value": "fa",
+      "meta": { "inputType": "select", "options": ["fa", "en"], "requiresRestart": false }
+    },
+    {
+      "category": "general",
+      "title": "Maintenance Mode",
+      "key": "general.maintenance_mode",
+      "value": "false",
+      "meta": { "inputType": "boolean", "requiresRestart": false }
+    },
+    {
+      "category": "general",
+      "title": "Allow One-Click Registration",
+      "key": "general.allow_registration",
+      "value": "true",
+      "meta": { "inputType": "boolean", "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Server Public IP",
+      "key": "dns.server_ip",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Panel Domain",
+      "key": "dns.panel_domain",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Panel Access Mode",
+      "key": "dns.access_mode",
+      "value": "ip",
+      "meta": { "inputType": "select", "options": ["ip", "domain"], "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Enforce Domain-Only Access",
+      "key": "dns.enforce_domain_only",
+      "value": "false",
+      "meta": { "inputType": "boolean", "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Last NS Verified At",
+      "key": "dns.last_ns_verified_at",
+      "value": null,
+      "meta": { "inputType": "datetime", "readonly": true, "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Panel Protocol",
+      "key": "dns.protocol",
+      "value": "http",
+      "meta": { "inputType": "select", "options": ["http", "https"], "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Panel Domain Locked",
+      "key": "dns.panel_domain_locked",
+      "value": "false",
+      "meta": { "inputType": "boolean", "readonly": true, "requiresRestart": false }
+    },
+    {
+      "category": "seo",
+      "title": "SEO Meta Title",
+      "key": "seo.meta_title",
+      "value": "SMTPilot — Intelligent Outbound Email & Deliverability Platform",
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "seo",
+      "title": "SEO Meta Description",
+      "key": "seo.meta_description",
+      "value": "Distributed, intelligent, high-throughput email delivery infrastructure engineered for maximum inbox placement.",
+      "meta": { "inputType": "textarea", "requiresRestart": false }
+    },
+    {
+      "category": "seo",
+      "title": "SEO Meta Keywords",
+      "key": "seo.meta_keywords",
+      "value": "smtp, email delivery, dkim, spf, dmarc, deliverability",
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "seo",
+      "title": "SEO OpenGraph Image URL",
+      "key": "seo.og_image",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "seo",
+      "title": "SEO Robots Directive",
+      "key": "seo.robots",
+      "value": "index, follow",
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "seo",
+      "title": "SEO Canonical URL",
+      "key": "seo.canonical_url",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "ssl",
+      "title": "SSL Mode",
+      "key": "ssl.mode",
+      "value": "external",
+      "meta": { "inputType": "select", "options": ["external", "internal"], "requiresRestart": false }
+    },
+    {
+      "category": "ssl",
+      "title": "Certbot Contact Email",
+      "key": "ssl.certbot_email",
+      "value": null,
+      "meta": { "inputType": "email", "requiresRestart": false }
+    },
+    {
+      "category": "ssl",
+      "title": "SSL Private Key Path",
+      "key": "ssl.privkey_path",
+      "value": null,
+      "meta": { "inputType": "text", "readonly": true, "requiresRestart": false }
+    },
+    {
+      "category": "ssl",
+      "title": "SSL Fullchain Certificate Path",
+      "key": "ssl.fullchain_path",
+      "value": null,
+      "meta": { "inputType": "text", "readonly": true, "requiresRestart": false }
+    },
+    {
+      "category": "ssl",
+      "title": "SSL Auto Renew",
+      "key": "ssl.auto_renew",
+      "value": "true",
+      "meta": { "inputType": "boolean", "requiresRestart": false }
+    },
+    {
+      "category": "security",
+      "title": "OTP Expiry (Minutes)",
+      "key": "security.otp_expiry_minutes",
+      "value": "10",
+      "meta": { "inputType": "number", "requiresRestart": false }
+    },
+    {
+      "category": "security",
+      "title": "Max Login Attempts",
+      "key": "security.max_login_attempts",
+      "value": "5",
+      "meta": { "inputType": "number", "requiresRestart": false }
+    },
+    {
+      "category": "security",
+      "title": "Require Email Verification",
+      "key": "security.require_email_verification",
+      "value": "false",
+      "meta": { "inputType": "boolean", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "Default Tenant Daily Quota",
+      "key": "mail.default_daily_quota",
+      "value": "10000",
+      "meta": { "inputType": "number", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "Default Sender Name",
+      "key": "mail.default_sender_name",
+      "value": "smtpilot Mailer",
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "Dry-Run Delivery Mode",
+      "key": "mail.dry_run_mode",
+      "value": "true",
+      "meta": { "inputType": "boolean", "requiresRestart": false }
+    },
+    {
+      "category": "notifications",
+      "title": "Admin Alert Email",
+      "key": "notifications.admin_alert_email",
+      "value": null,
+      "meta": { "inputType": "email", "requiresRestart": false }
+    },
+    {
+      "category": "notifications",
+      "title": "Alert On IP Blacklist",
+      "key": "notifications.alert_on_blacklist",
+      "value": "true",
+      "meta": { "inputType": "boolean", "requiresRestart": false }
+    }
+  ]
+}

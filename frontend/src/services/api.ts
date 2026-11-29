@@ -3,15 +3,21 @@ import type {
   ApiResponse,
   AuthResponse,
   AuthUser,
+  CertbotStatus,
   DashboardStats,
+  DomainDnsRecord,
   EmailMessage,
   InboundEvent,
   IpPool,
   IpReputationReport,
+  ManagedDomain,
   MimePreview,
   PaginationMeta,
+  PanelDomainDnsReport,
   SendingDomain,
   SendingIp,
+  Setting,
+  SettingCategory,
   Suppression,
   Tenant,
   WebhookEndpoint
@@ -56,10 +62,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return undefined as T;
   }
 
-  const json = await res.json();
-  if (!res.ok) {
-    throw new ApiError(res.status, json?.message || "Request failed");
+  const raw = await res.text();
+  let json: ApiResponse<T> | null = null;
+  if (raw.trim().length > 0) {
+    try {
+      json = JSON.parse(raw) as ApiResponse<T>;
+    } catch {
+      json = null;
+    }
   }
+
+  if (!res.ok) {
+    const fallbackMsg =
+      raw.trim() || `Server error (HTTP ${res.status}). Check that backend is running.`;
+    throw new ApiError(res.status, json?.message || fallbackMsg);
+  }
+
+  if (!json) {
+    throw new ApiError(res.status, "Unexpected empty response from server.");
+  }
+
   return json.data as T;
 }
 
@@ -192,7 +214,75 @@ export const api = {
     request<{ inboundEvent: InboundEvent }>("/inbound-events", {
       method: "POST",
       body: JSON.stringify(payload)
-    })
+    }),
+
+  listSettings: (category?: SettingCategory) =>
+    request<{ settings: Setting[] }>(
+      category ? `/settings?category=${category}&page[size]=100` : "/settings?page[size]=100"
+    ),
+  createSetting: (payload: {
+    category: SettingCategory;
+    title: string;
+    key: string;
+    value?: string | null;
+    meta?: Record<string, unknown>;
+  }) =>
+    request<{ setting: Setting }>("/settings", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  updateSetting: (
+    id: string,
+    payload: {
+      category?: SettingCategory;
+      title?: string;
+      key?: string;
+      value?: string | null;
+      meta?: Record<string, unknown>;
+    }
+  ) =>
+    request<{ setting: Setting }>(`/settings/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+  deleteSetting: (id: string) => request<void>(`/settings/${id}`, { method: "DELETE" }),
+  verifyPanelDns: (payload: { domain?: string; serverIp?: string }) =>
+    request<{ report: PanelDomainDnsReport }>("/settings/dns/verify", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  switchToDomain: (payload: { domain?: string; serverIp?: string }) =>
+    request<{
+      report: PanelDomainDnsReport;
+      domain: ManagedDomain;
+      dnsRecords: DomainDnsRecord[];
+    }>("/settings/dns/switch-to-domain", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  certbotStatus: () => request<{ certbot: CertbotStatus }>("/settings/ssl/certbot-status"),
+  installCertbot: () =>
+    request<{ certbot: CertbotStatus & { output: string } }>("/settings/ssl/install-certbot", {
+      method: "POST"
+    }),
+  issueSsl: (payload: {
+    domain?: string;
+    email: string;
+    agreeTos: boolean;
+    challengeMethod?: "standalone" | "webroot";
+    webroot?: string;
+  }) =>
+    request<{
+      ssl: { domain: string; privkeyPath: string; fullchainPath: string; output: string };
+    }>("/settings/ssl/issue", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  listManagedDomains: () => request<{ domains: ManagedDomain[] }>("/domains?page[size]=50"),
+  listDomainDnsRecords: (domainId: string) =>
+    request<{ dnsRecords: DomainDnsRecord[] }>(`/domains/${domainId}/dns-records?page[size]=100`)
 };
 
 export type { ApiResponse };

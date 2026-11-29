@@ -168,3 +168,65 @@ export interface InboundEvent {
   rawSummary: string | null;
   createdAt: string;
 }
+
+export type SettingCategory =
+  | "general"
+  | "dns"
+  | "seo"
+  | "ssl"
+  | "security"
+  | "mail"
+  | "notifications";
+
+export interface Setting {
+  id: string;
+  category: SettingCategory;
+  title: string;
+  key: string;
+  value: string | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PanelDomainDnsReport {
+  domain: string;
+  expectedIp: string | null;
+  resolvedIps: string[];
+  nsRecords: string[];
+  pointsToServer: boolean;
+  canSwitchToDomain: boolean;
+}
+
+export interface ManagedDomain {
+  id: string;
+  userId: string;
+  domain: string;
+  sslStatus: "valid" | "invalid";
+  privkeyPath: string | null;
+  fullchainPath: string | null;
+  status: "active" | "inactive";
+  adminPermit: boolean;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DomainDnsRecord {
+  id: string;
+  domainId: string;
+  type: string;
+  name: string;
+  value: string | null;
+  ttl: number | null;
+  isProxied: boolean;
+  providerRecordId: string | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CertbotStatus {
+  installed: boolean;
+  version: string | null;
+}

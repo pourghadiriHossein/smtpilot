@@ -3,20 +3,21 @@ use std::sync::Arc;
 
 use smtpilot_application::{
     ApiKeyService, AuthService, DashboardService, EmailDispatchService, InboundBounceService,
-    IpPoolService, SendingDomainService, SendingIpService, SuppressionService, TenantService,
-    WebhookService,
+    IpPoolService, SendingDomainService, SendingIpService, SettingService, SuppressionService,
+    TenantService, WebhookService,
 };
 use smtpilot_domain::{
     AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, ApiKeyRepository,
-    BounceParser, DkimSigner, DnsInspector, EmailMessageRepository, EndpointRegistryRepository,
-    InboundEventRepository, IpPoolRepository, MailTransport, MimeComposer, PasswordHasher,
-    PermissionAuthorizer, SendingDomainRepository, SendingIpRepository, SuppressionRepository,
+    BounceParser, CertbotManager, DkimSigner, DnsInspector, EmailMessageRepository,
+    EndpointRegistryRepository, InboundEventRepository, IpPoolRepository, MailTransport,
+    ManagedDomainRepository, MimeComposer, PasswordHasher, PermissionAuthorizer,
+    SendingDomainRepository, SendingIpRepository, SettingRepository, SuppressionRepository,
     TenantRepository, TokenAuthenticator, TokenService, UserRepository, WebhookEndpointRepository,
 };
 use smtpilot_infrastructure::{
     Argon2PasswordHasher, DryRunOrSmtpTransport, Hs256TokenService, JwtTokenAuthenticator,
     PgConnectionConfig, PgStore, RsaDkimSigner, StalwartBounceParser, StalwartMimeComposer,
-    SubjectPermissionAuthorizer, SystemDnsInspector,
+    SubjectPermissionAuthorizer, SystemCertbotManager, SystemDnsInspector,
 };
 
 pub struct Repositories {
@@ -32,6 +33,8 @@ pub struct Repositories {
     pub endpoint_registry: Arc<dyn EndpointRegistryRepository>,
     pub ags_bootstrap: Arc<dyn AgsBootstrapRepository>,
     pub users: Arc<dyn UserRepository>,
+    pub settings: Arc<dyn SettingRepository>,
+    pub managed_domains: Arc<dyn ManagedDomainRepository>,
 }
 
 impl Repositories {
@@ -49,6 +52,8 @@ impl Repositories {
             + EndpointRegistryRepository
             + AgsBootstrapRepository
             + UserRepository
+            + SettingRepository
+            + ManagedDomainRepository
             + 'static,
     {
         Self {
@@ -63,7 +68,9 @@ impl Repositories {
             inbound: store.clone(),
             endpoint_registry: store.clone(),
             ags_bootstrap: store.clone(),
-            users: store,
+            users: store.clone(),
+            settings: store.clone(),
+            managed_domains: store,
         }
     }
 }
@@ -78,6 +85,7 @@ pub struct Adapters {
     pub authorizer: Arc<dyn PermissionAuthorizer>,
     pub password_hasher: Arc<dyn PasswordHasher>,
     pub token_service: Arc<dyn TokenService>,
+    pub certbot: Arc<dyn CertbotManager>,
 }
 
 #[derive(Clone)]
@@ -93,6 +101,8 @@ pub struct AppState {
     pub webhooks: Arc<WebhookService>,
     pub inbound: Arc<InboundBounceService>,
     pub dashboard: Arc<DashboardService>,
+    pub settings: Arc<SettingService>,
+    pub setting_repo: Arc<dyn SettingRepository>,
     pub endpoint_registry: Arc<dyn EndpointRegistryRepository>,
     pub ags_bootstrap: Arc<dyn AgsBootstrapRepository>,
     pub authenticator: Arc<dyn TokenAuthenticator>,
@@ -164,6 +174,14 @@ impl AppState {
         Ok(Some(result))
     }
 
+    pub async fn bootstrap_settings(&self, registries_dir: &Path) -> Result<usize, String> {
+        let items = crate::registry::load_settings_manifest(registries_dir)?;
+        self.setting_repo
+            .seed_ignore_existing(&items)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     pub async fn build_from_env() -> Result<Self, String> {
         crate::cli::run_extract_registries(None)?;
 
@@ -205,6 +223,7 @@ impl AppState {
             authorizer: Arc::new(SubjectPermissionAuthorizer),
             password_hasher: Arc::new(Argon2PasswordHasher),
             token_service,
+            certbot: Arc::new(SystemCertbotManager),
         };
 
         let state = Self::from_parts(repos, adapters);
@@ -217,6 +236,9 @@ impl AppState {
                 std::env::var("ADMIN_PASSWORD").ok(),
             )
             .await?;
+        state
+            .bootstrap_settings(&crate::registry::default_registries_dir())
+            .await?;
 
         Ok(state)
     }
@@ -226,6 +248,7 @@ impl AppState {
             repos.users.clone(),
             adapters.password_hasher.clone(),
             adapters.token_service.clone(),
+            repos.settings.clone(),
         ));
         let tenants = Arc::new(TenantService::new(repos.tenants.clone()));
         let api_keys = Arc::new(ApiKeyService::new(
@@ -242,7 +265,14 @@ impl AppState {
             repos.sending_domains.clone(),
             repos.tenants.clone(),
             adapters.dkim.clone(),
+            adapters.dns.clone(),
+        ));
+        let settings = Arc::new(SettingService::new(
+            repos.settings.clone(),
             adapters.dns,
+            repos.managed_domains.clone(),
+            adapters.dkim.clone(),
+            adapters.certbot,
         ));
         let email_dispatch = Arc::new(EmailDispatchService::new(
             repos.tenants.clone(),
@@ -288,6 +318,8 @@ impl AppState {
             webhooks,
             inbound,
             dashboard,
+            settings,
+            setting_repo: repos.settings,
             endpoint_registry: repos.endpoint_registry,
             ags_bootstrap: repos.ags_bootstrap,
             authenticator: adapters.authenticator,

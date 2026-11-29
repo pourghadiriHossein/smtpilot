@@ -1,4 +1,5 @@
 pub mod auth_stub;
+pub mod certbot;
 pub mod demo_seed;
 pub mod dns_inspector;
 pub mod in_memory_store;
@@ -9,6 +10,7 @@ pub mod postgres;
 pub mod transport;
 
 pub use auth_stub::{BearerStubAuthenticator, SubjectPermissionAuthorizer};
+pub use certbot::SystemCertbotManager;
 pub use dns_inspector::SystemDnsInspector;
 pub use in_memory_store::InMemoryStore;
 pub use jwt::{Hs256TokenService, JwtTokenAuthenticator};

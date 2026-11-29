@@ -7,11 +7,11 @@ import {
   Key,
   Languages,
   LogOut,
-  Mail,
   Moon,
   RefreshCw,
   Send,
   Server,
+  Settings as SettingsIcon,
   ShieldAlert,
   ShieldCheck,
   Sun,
@@ -20,6 +20,8 @@ import {
   Users,
   Webhook
 } from "lucide-react";
+import { BrandLogo } from "./BrandLogo";
+import { SettingsPanel } from "./SettingsPanel";
 import { translations, type Lang } from "../i18n/translations";
 import type { Theme } from "../hooks/useTheme";
 import { api } from "../services/api";
@@ -38,7 +40,7 @@ import type {
   WebhookEndpoint
 } from "../types/api";
 
-type Tab = "overview" | "tenants" | "ips" | "domains" | "composer" | "suppressions";
+type Tab = "overview" | "tenants" | "ips" | "domains" | "composer" | "suppressions" | "settings";
 
 interface AdminDashboardProps {
   lang: Lang;
@@ -301,7 +303,8 @@ export function AdminDashboard({
     { id: "ips", label: t.nav.ips, icon: <Server className="w-4 h-4" /> },
     { id: "domains", label: t.nav.domains, icon: <Globe className="w-4 h-4" /> },
     { id: "composer", label: t.nav.composer, icon: <Send className="w-4 h-4" /> },
-    { id: "suppressions", label: t.nav.suppressions, icon: <ShieldAlert className="w-4 h-4" /> }
+    { id: "suppressions", label: t.nav.suppressions, icon: <ShieldAlert className="w-4 h-4" /> },
+    { id: "settings", label: t.nav.settings, icon: <SettingsIcon className="w-4 h-4" /> }
   ];
 
   const cardCls =
@@ -317,13 +320,10 @@ export function AdminDashboard({
       <aside className="w-full md:w-72 bg-white dark:bg-slate-900 border-b md:border-b-0 md:border-e border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between">
         <div>
           <div className="flex items-center gap-3 mb-2">
-            <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-              <Mail className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight">{t.brand}</h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.adminPanel}</p>
-            </div>
+            <BrandLogo size="md" />
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {t.dashboard.adminPanel}
+            </p>
           </div>
 
           <nav className="mt-6 space-y-1.5">
@@ -897,6 +897,14 @@ export function AdminDashboard({
               </div>
             </div>
           </div>
+        )}
+
+        {/* SETTINGS */}
+        {tab === "settings" && (
+          <SettingsPanel
+            lang={lang}
+            onNotice={(type, text) => setNotice({ type, text })}
+          />
         )}
       </main>
     </div>

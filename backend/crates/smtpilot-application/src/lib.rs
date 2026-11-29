@@ -3,6 +3,7 @@ pub mod domain_service;
 pub mod dtos;
 pub mod email_service;
 pub mod ip_service;
+pub mod setting_service;
 pub mod tenant_service;
 
 pub use auth_service::{AuthResult, AuthService};
@@ -13,4 +14,5 @@ pub use email_service::{
     WebhookService,
 };
 pub use ip_service::{IpPoolService, SendingIpService};
+pub use setting_service::{SettingService, SwitchToDomainResult};
 pub use tenant_service::{ApiKeyService, TenantService};

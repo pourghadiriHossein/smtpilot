@@ -5,7 +5,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    AppError, PasswordHasher, TokenService, User, UserRepository, UserStatus, UserWithAccess,
+    AppError, PasswordHasher, SettingRepository, TokenService, User, UserRepository, UserStatus,
+    UserWithAccess,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -20,6 +21,7 @@ pub struct AuthService {
     users: Arc<dyn UserRepository>,
     hasher: Arc<dyn PasswordHasher>,
     tokens: Arc<dyn TokenService>,
+    settings: Arc<dyn SettingRepository>,
 }
 
 impl AuthService {
@@ -27,11 +29,13 @@ impl AuthService {
         users: Arc<dyn UserRepository>,
         hasher: Arc<dyn PasswordHasher>,
         tokens: Arc<dyn TokenService>,
+        settings: Arc<dyn SettingRepository>,
     ) -> Self {
         Self {
             users,
             hasher,
             tokens,
+            settings,
         }
     }
 
@@ -90,6 +94,19 @@ impl AuthService {
                     permissions,
                 },
             });
+        }
+
+        let allow_registration = self
+            .settings
+            .find_active_by_key("general.allow_registration")
+            .await?
+            .and_then(|s| s.value)
+            .is_none_or(|v| !v.eq_ignore_ascii_case("false"));
+
+        if !allow_registration {
+            return Err(AppError::Forbidden(
+                "Registration is currently disabled.".to_string(),
+            ));
         }
 
         if password.len() < 6 {

@@ -10,6 +10,27 @@ use smtpilot_domain::AppError;
 use crate::response::HttpError;
 use crate::state::AppState;
 
+pub async fn host_enforcement_middleware(
+    State(state): State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    if req.uri().path() == "/api/v1/health" {
+        return next.run(req).await;
+    }
+
+    let host_header = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+
+    if let Err(err) = state.settings.check_host_allowed(host_header).await {
+        return HttpError(err).into_response();
+    }
+
+    next.run(req).await
+}
+
 pub async fn endpoint_guard_middleware(
     State(state): State<AppState>,
     mut req: Request<Body>,
@@ -21,6 +42,10 @@ pub async fn endpoint_guard_middleware(
 
     let method = req.method().as_str().to_lowercase();
     let trimmed_path = req.uri().path().trim_start_matches('/').to_string();
+
+    if !trimmed_path.starts_with("api/") {
+        return next.run(req).await;
+    }
 
     let endpoints = match state.endpoint_registry.list_endpoints_with_permissions().await {
         Ok(list) => list,

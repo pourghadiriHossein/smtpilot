@@ -2,10 +2,12 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::entities::{
-    AdminBootstrapInput, AdminBootstrapResult, ApiKey, EmailMessage, EndpointSyncItem,
-    EndpointWithPermissions, InboundEvent, IpPool, PermissionSyncItem, RoleSyncItem,
-    SendingDomain, SendingIp, Suppression, Tenant, User, WebhookEndpoint,
+    AdminBootstrapInput, AdminBootstrapResult, ApiKey, DomainDnsRecord, EmailMessage,
+    EndpointSyncItem, EndpointWithPermissions, InboundEvent, IpPool, ManagedDomain,
+    PermissionSyncItem, RoleSyncItem, SendingDomain, SendingIp, Setting, SettingSeedItem,
+    Suppression, Tenant, User, WebhookEndpoint,
 };
+use crate::enums::SettingCategory;
 use crate::error::AppError;
 use crate::pagination::TrashFilter;
 
@@ -134,4 +136,42 @@ pub trait UserRepository: Send + Sync {
         &self,
         user_id: Uuid,
     ) -> Result<(Vec<String>, Vec<String>), AppError>;
+}
+
+#[async_trait]
+pub trait SettingRepository: Send + Sync {
+    async fn list(
+        &self,
+        category: Option<SettingCategory>,
+        trash: TrashFilter,
+    ) -> Result<Vec<Setting>, AppError>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<Setting>, AppError>;
+    async fn find_active_by_key(&self, key: &str) -> Result<Option<Setting>, AppError>;
+    async fn save(&self, setting: Setting) -> Result<Setting, AppError>;
+    async fn seed_ignore_existing(&self, items: &[SettingSeedItem]) -> Result<usize, AppError>;
+}
+
+#[async_trait]
+pub trait ManagedDomainRepository: Send + Sync {
+    async fn list_domains(
+        &self,
+        user_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<ManagedDomain>, AppError>;
+    async fn find_domain_by_id(&self, id: Uuid) -> Result<Option<ManagedDomain>, AppError>;
+    async fn find_active_domain_by_name(
+        &self,
+        domain: &str,
+    ) -> Result<Option<ManagedDomain>, AppError>;
+    async fn save_domain(&self, domain: ManagedDomain) -> Result<ManagedDomain, AppError>;
+    async fn list_dns_records(
+        &self,
+        domain_id: Uuid,
+        trash: TrashFilter,
+    ) -> Result<Vec<DomainDnsRecord>, AppError>;
+    async fn replace_dns_records(
+        &self,
+        domain_id: Uuid,
+        records: Vec<DomainDnsRecord>,
+    ) -> Result<Vec<DomainDnsRecord>, AppError>;
 }

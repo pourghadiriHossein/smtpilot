@@ -13,6 +13,7 @@ import {
 import { translations, type Lang } from "../i18n/translations";
 import type { Theme } from "../hooks/useTheme";
 import type { AuthUser } from "../types/api";
+import { BrandLogo } from "./BrandLogo";
 
 interface UserDashboardProps {
   lang: Lang;
@@ -46,13 +47,10 @@ export function UserDashboard({
       <aside className="w-full md:w-72 bg-white dark:bg-slate-900 border-b md:border-b-0 md:border-e border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between">
         <div>
           <div className="flex items-center gap-3 mb-6">
-            <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-              <Mail className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight">{t.brand}</h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.userPanel}</p>
-            </div>
+            <BrandLogo size="md" />
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {t.dashboard.userPanel}
+            </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 space-y-2">

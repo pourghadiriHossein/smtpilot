@@ -6,7 +6,9 @@ use axum::routing::{delete, get, patch, post, put, MethodRouter};
 use axum::Router;
 use serde::{Deserialize, Serialize};
 
-use smtpilot_domain::{EndpointSyncItem, PermissionSyncItem, PlatformService, RoleSyncItem};
+use smtpilot_domain::{
+    EndpointSyncItem, PermissionSyncItem, PlatformService, RoleSyncItem, SettingSeedItem,
+};
 
 use crate::state::AppState;
 
@@ -99,6 +101,12 @@ pub struct RoleManifest {
     pub roles: Vec<RoleManifestItem>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsManifest {
+    pub settings: Vec<SettingSeedItem>,
+}
+
 pub fn default_registries_dir() -> PathBuf {
     if Path::new("backend/Cargo.toml").exists() {
         PathBuf::from("backend/registries")
@@ -123,6 +131,15 @@ pub fn load_roles_manifest(dir: &Path) -> Result<Vec<RoleSyncItem>, String> {
             title: r.title,
         })
         .collect())
+}
+
+pub fn load_settings_manifest(dir: &Path) -> Result<Vec<SettingSeedItem>, String> {
+    let path = dir.join("settings.json");
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read '{}': {}", path.display(), e))?;
+    let manifest: SettingsManifest = serde_json::from_str(&raw)
+        .map_err(|e| format!("Failed to parse '{}': {}", path.display(), e))?;
+    Ok(manifest.settings)
 }
 
 pub struct EndpointRegistry {
@@ -376,7 +393,7 @@ mod tests {
     #[test]
     fn registered_endpoints_and_manifests_match_contract() {
         let endpoints = registered_endpoints();
-        assert_eq!(endpoints.len(), 44);
+        assert_eq!(endpoints.len(), 56);
 
         let (ep_manifest, perm_manifest) = build_manifests(&endpoints);
         let ep_val = serde_json::to_value(&ep_manifest).unwrap();
@@ -390,7 +407,7 @@ mod tests {
 
         let perm_val = serde_json::to_value(&perm_manifest).unwrap();
         assert!(perm_val["permissions"].is_array());
-        assert_eq!(perm_manifest.permissions.len(), 40);
+        assert_eq!(perm_manifest.permissions.len(), 52);
     }
 
     #[test]
