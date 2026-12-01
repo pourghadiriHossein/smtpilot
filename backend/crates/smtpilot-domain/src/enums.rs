@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum PlatformService {
     Ags,
+    Domain,
     Mail,
 }
 
@@ -11,6 +12,7 @@ impl PlatformService {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Ags => "ags",
+            Self::Domain => "domain",
             Self::Mail => "mail",
         }
     }
@@ -18,6 +20,7 @@ impl PlatformService {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "ags" => Some(Self::Ags),
+            "domain" => Some(Self::Domain),
             "mail" => Some(Self::Mail),
             _ => None,
         }
@@ -121,6 +124,36 @@ impl CodeStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodePurpose {
+    Login,
+    VerifyEmail,
+    VerifyPhone,
+    ResetPassword,
+}
+
+impl CodePurpose {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::VerifyEmail => "verify_email",
+            Self::VerifyPhone => "verify_phone",
+            Self::ResetPassword => "reset_password",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "login" => Some(Self::Login),
+            "verify_email" => Some(Self::VerifyEmail),
+            "verify_phone" => Some(Self::VerifyPhone),
+            "reset_password" => Some(Self::ResetPassword),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SettingCategory {
     General,
@@ -209,6 +242,33 @@ impl ManagedDomainStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum DomainDnsStatus {
+    Pending,
+    Partial,
+    Verified,
+}
+
+impl DomainDnsStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Partial => "partial",
+            Self::Verified => "verified",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "partial" => Some(Self::Partial),
+            "verified" => Some(Self::Verified),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SslMode {
     External,
     Internal,
@@ -244,8 +304,6 @@ pub enum DnsRecordType {
     Ptr,
     Caa,
     Soa,
-    Spf,
-    Dkim,
     Aname,
 }
 
@@ -262,8 +320,6 @@ impl DnsRecordType {
             Self::Ptr => "ptr",
             Self::Caa => "caa",
             Self::Soa => "soa",
-            Self::Spf => "spf",
-            Self::Dkim => "dkim",
             Self::Aname => "aname",
         }
     }
@@ -280,9 +336,88 @@ impl DnsRecordType {
             "ptr" => Some(Self::Ptr),
             "caa" => Some(Self::Caa),
             "soa" => Some(Self::Soa),
-            "spf" => Some(Self::Spf),
-            "dkim" => Some(Self::Dkim),
             "aname" => Some(Self::Aname),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DnsRecordVerificationStatus {
+    Pending,
+    Verified,
+    Failed,
+}
+
+impl DnsRecordVerificationStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Verified => "verified",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "verified" => Some(Self::Verified),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailAccountStatus {
+    Active,
+    Suspended,
+}
+
+impl MailAccountStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Suspended => "suspended",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "active" => Some(Self::Active),
+            "suspended" => Some(Self::Suspended),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailLogStatus {
+    Queued,
+    DryRun,
+    Delivered,
+    Failed,
+}
+
+impl MailLogStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::DryRun => "dry_run",
+            Self::Delivered => "delivered",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "queued" => Some(Self::Queued),
+            "dry_run" => Some(Self::DryRun),
+            "delivered" => Some(Self::Delivered),
+            "failed" => Some(Self::Failed),
             _ => None,
         }
     }
@@ -294,11 +429,16 @@ mod tests {
 
     #[test]
     fn platform_service_round_trip_and_json() {
-        for svc in [PlatformService::Ags, PlatformService::Mail] {
+        for svc in [
+            PlatformService::Ags,
+            PlatformService::Domain,
+            PlatformService::Mail,
+        ] {
             assert_eq!(PlatformService::parse(svc.as_str()), Some(svc));
         }
         assert_eq!(PlatformService::parse("unknown"), None);
         assert_eq!(serde_json::to_string(&PlatformService::Ags).unwrap(), "\"ags\"");
+        assert_eq!(serde_json::to_string(&PlatformService::Domain).unwrap(), "\"domain\"");
         assert_eq!(serde_json::to_string(&PlatformService::Mail).unwrap(), "\"mail\"");
     }
 
@@ -360,6 +500,13 @@ mod tests {
         for st in [ManagedDomainStatus::Active, ManagedDomainStatus::Inactive] {
             assert_eq!(ManagedDomainStatus::parse(st.as_str()), Some(st));
         }
+        for ds in [
+            DomainDnsStatus::Pending,
+            DomainDnsStatus::Partial,
+            DomainDnsStatus::Verified,
+        ] {
+            assert_eq!(DomainDnsStatus::parse(ds.as_str()), Some(ds));
+        }
         for mode in [SslMode::External, SslMode::Internal] {
             assert_eq!(SslMode::parse(mode.as_str()), Some(mode));
         }
@@ -374,12 +521,28 @@ mod tests {
             DnsRecordType::Ptr,
             DnsRecordType::Caa,
             DnsRecordType::Soa,
-            DnsRecordType::Spf,
-            DnsRecordType::Dkim,
             DnsRecordType::Aname,
         ] {
             assert_eq!(DnsRecordType::parse(rt.as_str()), Some(rt));
         }
-        assert_eq!(serde_json::to_string(&DnsRecordType::Dkim).unwrap(), "\"dkim\"");
+        assert_eq!(DnsRecordType::parse("spf"), None);
+        assert_eq!(DnsRecordType::parse("dkim"), None);
+        assert_eq!(serde_json::to_string(&DnsRecordType::Txt).unwrap(), "\"txt\"");
+
+        for vs in [
+            DnsRecordVerificationStatus::Pending,
+            DnsRecordVerificationStatus::Verified,
+            DnsRecordVerificationStatus::Failed,
+        ] {
+            assert_eq!(DnsRecordVerificationStatus::parse(vs.as_str()), Some(vs));
+        }
+        for cp in [
+            CodePurpose::Login,
+            CodePurpose::VerifyEmail,
+            CodePurpose::VerifyPhone,
+            CodePurpose::ResetPassword,
+        ] {
+            assert_eq!(CodePurpose::parse(cp.as_str()), Some(cp));
+        }
     }
 }

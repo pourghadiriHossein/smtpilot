@@ -3,9 +3,9 @@ use uuid::Uuid;
 
 use crate::entities::{
     AdminBootstrapInput, AdminBootstrapResult, ApiKey, DomainDnsRecord, EmailMessage,
-    EndpointSyncItem, EndpointWithPermissions, InboundEvent, IpPool, ManagedDomain,
-    PermissionSyncItem, RoleSyncItem, SendingDomain, SendingIp, Setting, SettingSeedItem,
-    Suppression, Tenant, User, WebhookEndpoint,
+    EndpointSyncItem, EndpointWithPermissions, InboundEvent, IpPool, MailAccount, MailLog,
+    ManagedDomain, PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingDomain,
+    SendingIp, Setting, SettingSeedItem, Suppression, Tenant, User, WebhookEndpoint,
 };
 use crate::enums::SettingCategory;
 use crate::error::AppError;
@@ -129,13 +129,48 @@ pub trait AgsBootstrapRepository: Send + Sync {
 
 #[async_trait]
 pub trait UserRepository: Send + Sync {
+    async fn list_users(&self, trash: TrashFilter) -> Result<Vec<User>, AppError>;
     async fn find_active_by_identifier(&self, identifier: &str) -> Result<Option<User>, AppError>;
     async fn find_active_by_id(&self, id: Uuid) -> Result<Option<User>, AppError>;
+    async fn save_user(&self, user: User) -> Result<User, AppError>;
     async fn create_user_with_role(&self, user: User, role_key: &str) -> Result<User, AppError>;
+    async fn get_user_direct_permissions(&self, user_id: Uuid) -> Result<Vec<String>, AppError>;
     async fn get_user_roles_and_permissions(
         &self,
         user_id: Uuid,
     ) -> Result<(Vec<String>, Vec<String>), AppError>;
+    async fn sync_user_roles(
+        &self,
+        user_id: Uuid,
+        role_keys: &[String],
+    ) -> Result<Vec<String>, AppError>;
+    async fn sync_user_permissions(
+        &self,
+        user_id: Uuid,
+        permission_keys: &[String],
+    ) -> Result<Vec<String>, AppError>;
+}
+
+#[async_trait]
+pub trait RoleRepository: Send + Sync {
+    async fn list_roles(&self, trash: TrashFilter) -> Result<Vec<Role>, AppError>;
+    async fn find_role_by_id(&self, id: Uuid) -> Result<Option<Role>, AppError>;
+    async fn find_active_role_by_key(&self, key: &str) -> Result<Option<Role>, AppError>;
+    async fn save_role(&self, role: Role) -> Result<Role, AppError>;
+    async fn get_role_permissions(&self, role_id: Uuid) -> Result<Vec<String>, AppError>;
+    async fn sync_role_permissions(
+        &self,
+        role_id: Uuid,
+        permission_keys: &[String],
+    ) -> Result<Vec<String>, AppError>;
+}
+
+#[async_trait]
+pub trait PermissionRepository: Send + Sync {
+    async fn list_permissions(
+        &self,
+        trash: TrashFilter,
+    ) -> Result<Vec<PermissionRecord>, AppError>;
 }
 
 #[async_trait]
@@ -174,4 +209,31 @@ pub trait ManagedDomainRepository: Send + Sync {
         domain_id: Uuid,
         records: Vec<DomainDnsRecord>,
     ) -> Result<Vec<DomainDnsRecord>, AppError>;
+}
+
+#[async_trait]
+pub trait MailAccountRepository: Send + Sync {
+    async fn list(
+        &self,
+        user_id: Option<Uuid>,
+        domain_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<MailAccount>, AppError>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<MailAccount>, AppError>;
+    async fn find_active_by_email(&self, email: &str) -> Result<Option<MailAccount>, AppError>;
+    async fn save(&self, account: MailAccount) -> Result<MailAccount, AppError>;
+    async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError>;
+}
+
+#[async_trait]
+pub trait MailLogRepository: Send + Sync {
+    async fn list(
+        &self,
+        user_id: Option<Uuid>,
+        mail_account_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<MailLog>, AppError>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<MailLog>, AppError>;
+    async fn count_sent_today(&self, mail_account_id: Uuid) -> Result<i64, AppError>;
+    async fn save(&self, log: MailLog) -> Result<MailLog, AppError>;
 }

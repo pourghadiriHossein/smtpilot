@@ -230,6 +230,7 @@ pub async fn run_db_command(cmd: CliCommand) -> Result<(), String> {
                         title: title.to_string(),
                         key: key.to_string(),
                         value: None,
+                        is_secret: false,
                         meta: serde_json::json!({}),
                         created_at: now,
                         updated_at: now,

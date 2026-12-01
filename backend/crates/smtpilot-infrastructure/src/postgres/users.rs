@@ -2,11 +2,14 @@ use async_trait::async_trait;
 use sqlx::{Postgres, Row};
 use uuid::Uuid;
 
-use smtpilot_domain::{AppError, User, UserRepository};
+use smtpilot_domain::{AppError, TrashFilter, User, UserRepository};
 
-use super::codec::{user_status_from_db, user_status_to_db};
+use super::codec::{trash_sql, user_status_from_db, user_status_to_db};
 use super::error::map_db_error;
 use super::PgStore;
+
+const USER_COLUMNS: &str = "id, username, email, country_code, phone, password, status, \
+    email_verify_at, phone_verify_at, created_at, updated_at, deleted_at";
 
 fn row_to_user(row: &sqlx::postgres::PgRow) -> Result<User, AppError> {
     let status_raw: String = row.get("status");
@@ -28,71 +31,124 @@ fn row_to_user(row: &sqlx::postgres::PgRow) -> Result<User, AppError> {
 
 #[async_trait]
 impl UserRepository for PgStore {
+    async fn list_users(&self, trash: TrashFilter) -> Result<Vec<User>, AppError> {
+        let trash_cond = trash_sql(trash);
+        let sql = format!(
+            "SELECT {} FROM users WHERE {} ORDER BY created_at DESC",
+            USER_COLUMNS, trash_cond
+        );
+        let rows = sqlx::query(&sql)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_db_error)?;
+        rows.iter().map(row_to_user).collect()
+    }
+
     async fn find_active_by_identifier(&self, identifier: &str) -> Result<Option<User>, AppError> {
         let trimmed = identifier.trim();
         if trimmed.is_empty() {
             return Ok(None);
         }
 
-        let row = sqlx::query(
-            "SELECT id, username, email, country_code, phone, password, status, \
-                    email_verify_at, phone_verify_at, created_at, updated_at, deleted_at \
-             FROM users \
+        let sql = format!(
+            "SELECT {} FROM users \
              WHERE deleted_at IS NULL \
                AND ((username IS NOT NULL AND LOWER(username) = LOWER($1)) \
                  OR (email IS NOT NULL AND LOWER(email) = LOWER($1))) \
              LIMIT 1",
-        )
-        .bind(trimmed)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_db_error)?;
+            USER_COLUMNS
+        );
+        let row = sqlx::query(&sql)
+            .bind(trimmed)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db_error)?;
 
         row.as_ref().map(row_to_user).transpose()
     }
 
     async fn find_active_by_id(&self, id: Uuid) -> Result<Option<User>, AppError> {
-        let row = sqlx::query(
-            "SELECT id, username, email, country_code, phone, password, status, \
-                    email_verify_at, phone_verify_at, created_at, updated_at, deleted_at \
-             FROM users \
-             WHERE id = $1 AND deleted_at IS NULL \
-             LIMIT 1",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_db_error)?;
+        let sql = format!(
+            "SELECT {} FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+            USER_COLUMNS
+        );
+        let row = sqlx::query(&sql)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db_error)?;
 
         row.as_ref().map(row_to_user).transpose()
     }
 
+    async fn save_user(&self, user: User) -> Result<User, AppError> {
+        let normalized_username = user.username.as_deref().map(|s| s.trim().to_lowercase());
+        let normalized_email = user.email.as_deref().map(|s| s.trim().to_lowercase());
+        let sql = format!(
+            "INSERT INTO users ({cols}) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+             ON CONFLICT (id) DO UPDATE SET \
+                username = EXCLUDED.username, \
+                email = EXCLUDED.email, \
+                country_code = EXCLUDED.country_code, \
+                phone = EXCLUDED.phone, \
+                password = EXCLUDED.password, \
+                status = EXCLUDED.status, \
+                email_verify_at = EXCLUDED.email_verify_at, \
+                phone_verify_at = EXCLUDED.phone_verify_at, \
+                updated_at = EXCLUDED.updated_at, \
+                deleted_at = EXCLUDED.deleted_at \
+             RETURNING {cols}",
+            cols = USER_COLUMNS
+        );
+
+        let row = sqlx::query(&sql)
+            .bind(user.id)
+            .bind(&normalized_username)
+            .bind(&normalized_email)
+            .bind(&user.country_code)
+            .bind(&user.phone)
+            .bind(&user.password)
+            .bind(user_status_to_db(user.status))
+            .bind(user.email_verify_at)
+            .bind(user.phone_verify_at)
+            .bind(user.created_at)
+            .bind(user.updated_at)
+            .bind(user.deleted_at)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_db_error)?;
+
+        row_to_user(&row)
+    }
+
     async fn create_user_with_role(&self, user: User, role_key: &str) -> Result<User, AppError> {
         let mut tx = self.pool.begin().await.map_err(map_db_error)?;
+        let normalized_username = user.username.as_deref().map(|s| s.trim().to_lowercase());
+        let normalized_email = user.email.as_deref().map(|s| s.trim().to_lowercase());
 
-        let row = sqlx::query(
-            "INSERT INTO users ( \
-                id, username, email, country_code, phone, password, status, \
-                email_verify_at, phone_verify_at, created_at, updated_at, deleted_at \
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
-             RETURNING id, username, email, country_code, phone, password, status, \
-                       email_verify_at, phone_verify_at, created_at, updated_at, deleted_at",
-        )
-        .bind(user.id)
-        .bind(&user.username)
-        .bind(&user.email)
-        .bind(&user.country_code)
-        .bind(&user.phone)
-        .bind(&user.password)
-        .bind(user_status_to_db(user.status))
-        .bind(user.email_verify_at)
-        .bind(user.phone_verify_at)
-        .bind(user.created_at)
-        .bind(user.updated_at)
-        .bind(user.deleted_at)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(map_db_error)?;
+        let sql = format!(
+            "INSERT INTO users ({cols}) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+             RETURNING {cols}",
+            cols = USER_COLUMNS
+        );
+        let row = sqlx::query(&sql)
+            .bind(user.id)
+            .bind(&normalized_username)
+            .bind(&normalized_email)
+            .bind(&user.country_code)
+            .bind(&user.phone)
+            .bind(&user.password)
+            .bind(user_status_to_db(user.status))
+            .bind(user.email_verify_at)
+            .bind(user.phone_verify_at)
+            .bind(user.created_at)
+            .bind(user.updated_at)
+            .bind(user.deleted_at)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_db_error)?;
 
         let role_id: Option<Uuid> = sqlx::query_scalar::<Postgres, Uuid>(
             "SELECT id FROM roles WHERE key = $1 AND deleted_at IS NULL LIMIT 1",
@@ -126,6 +182,20 @@ impl UserRepository for PgStore {
 
         tx.commit().await.map_err(map_db_error)?;
         row_to_user(&row)
+    }
+
+    async fn get_user_direct_permissions(&self, user_id: Uuid) -> Result<Vec<String>, AppError> {
+        sqlx::query_scalar(
+            "SELECT p.key \
+             FROM permissions p \
+             INNER JOIN permission_user pu ON pu.permission_id = p.id \
+             WHERE pu.user_id = $1 AND p.deleted_at IS NULL \
+             ORDER BY p.key ASC",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db_error)
     }
 
     async fn get_user_roles_and_permissions(
@@ -168,5 +238,89 @@ impl UserRepository for PgStore {
         .map_err(map_db_error)?;
 
         Ok((roles, permissions))
+    }
+
+    async fn sync_user_roles(
+        &self,
+        user_id: Uuid,
+        role_keys: &[String],
+    ) -> Result<Vec<String>, AppError> {
+        let mut tx = self.pool.begin().await.map_err(map_db_error)?;
+
+        sqlx::query("DELETE FROM role_user WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_db_error)?;
+
+        if !role_keys.is_empty() {
+            sqlx::query(
+                "INSERT INTO role_user (role_id, user_id) \
+                 SELECT id, $1 FROM roles WHERE key = ANY($2) AND deleted_at IS NULL \
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(user_id)
+            .bind(role_keys)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_db_error)?;
+        }
+
+        let assigned: Vec<String> = sqlx::query_scalar(
+            "SELECT r.key \
+             FROM roles r \
+             INNER JOIN role_user ru ON ru.role_id = r.id \
+             WHERE ru.user_id = $1 AND r.deleted_at IS NULL \
+             ORDER BY r.key ASC",
+        )
+        .bind(user_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(map_db_error)?;
+
+        tx.commit().await.map_err(map_db_error)?;
+        Ok(assigned)
+    }
+
+    async fn sync_user_permissions(
+        &self,
+        user_id: Uuid,
+        permission_keys: &[String],
+    ) -> Result<Vec<String>, AppError> {
+        let mut tx = self.pool.begin().await.map_err(map_db_error)?;
+
+        sqlx::query("DELETE FROM permission_user WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_db_error)?;
+
+        if !permission_keys.is_empty() {
+            sqlx::query(
+                "INSERT INTO permission_user (permission_id, user_id) \
+                 SELECT id, $1 FROM permissions WHERE key = ANY($2) AND deleted_at IS NULL \
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(user_id)
+            .bind(permission_keys)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_db_error)?;
+        }
+
+        let assigned: Vec<String> = sqlx::query_scalar(
+            "SELECT p.key \
+             FROM permissions p \
+             INNER JOIN permission_user pu ON pu.permission_id = p.id \
+             WHERE pu.user_id = $1 AND p.deleted_at IS NULL \
+             ORDER BY p.key ASC",
+        )
+        .bind(user_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(map_db_error)?;
+
+        tx.commit().await.map_err(map_db_error)?;
+        Ok(assigned)
     }
 }

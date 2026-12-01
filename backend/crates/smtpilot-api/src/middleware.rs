@@ -24,7 +24,7 @@ pub async fn host_enforcement_middleware(
         .get(header::HOST)
         .and_then(|v| v.to_str().ok());
 
-    if let Err(err) = state.settings.check_host_allowed(host_header).await {
+    if let Err(err) = state.managed_domains.check_host_allowed(host_header).await {
         return HttpError(err).into_response();
     }
 

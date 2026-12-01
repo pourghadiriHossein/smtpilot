@@ -33,6 +33,22 @@
       "needAuthorization": false
     },
     {
+      "method": "patch",
+      "service": "ags",
+      "path": "^api/v1/auth/me$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/auth/change\\-password$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
       "method": "get",
       "service": "mail",
       "path": "^api/v1/dashboard/stats$",
@@ -168,6 +184,134 @@
       "path": "^api/v1/ip\\-pools/[^/]+$",
       "permission": [
         "ipPools.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/my\\-mail\\-accounts$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/my\\-mail\\-accounts$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "patch",
+      "service": "mail",
+      "path": "^api/v1/my\\-mail\\-accounts/[^/]+$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/my\\-mail\\-accounts/[^/]+$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/mail\\-accounts$",
+      "permission": [
+        "mailAccounts.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/mail\\-accounts$",
+      "permission": [
+        "mailAccounts.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/mail\\-accounts/[^/]+$",
+      "permission": [
+        "mailAccounts.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "mail",
+      "path": "^api/v1/mail\\-accounts/[^/]+$",
+      "permission": [
+        "mailAccounts.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/mail\\-accounts/[^/]+$",
+      "permission": [
+        "mailAccounts.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/my\\-mail/send$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/my\\-mail/logs$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "mail",
+      "path": "^api/v1/mail/send$",
+      "permission": [
+        "mail.send"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/mail/logs$",
+      "permission": [
+        "mailLogs.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/mail/logs/[^/]+$",
+      "permission": [
+        "mailLogs.read"
       ],
       "needAuthentication": true,
       "needAuthorization": true
@@ -453,56 +597,6 @@
       "needAuthorization": true
     },
     {
-      "method": "post",
-      "service": "ags",
-      "path": "^api/v1/settings/dns/verify$",
-      "permission": [
-        "settings.verifyDns"
-      ],
-      "needAuthentication": true,
-      "needAuthorization": true
-    },
-    {
-      "method": "post",
-      "service": "ags",
-      "path": "^api/v1/settings/dns/switch\\-to\\-domain$",
-      "permission": [
-        "settings.switchToDomain"
-      ],
-      "needAuthentication": true,
-      "needAuthorization": true
-    },
-    {
-      "method": "get",
-      "service": "ags",
-      "path": "^api/v1/settings/ssl/certbot\\-status$",
-      "permission": [
-        "settings.sslStatus"
-      ],
-      "needAuthentication": true,
-      "needAuthorization": true
-    },
-    {
-      "method": "post",
-      "service": "ags",
-      "path": "^api/v1/settings/ssl/install\\-certbot$",
-      "permission": [
-        "settings.sslInstall"
-      ],
-      "needAuthentication": true,
-      "needAuthorization": true
-    },
-    {
-      "method": "post",
-      "service": "ags",
-      "path": "^api/v1/settings/ssl/issue$",
-      "permission": [
-        "settings.sslIssue"
-      ],
-      "needAuthentication": true,
-      "needAuthorization": true
-    },
-    {
       "method": "get",
       "service": "ags",
       "path": "^api/v1/settings/[^/]+$",
@@ -534,7 +628,39 @@
     },
     {
       "method": "get",
-      "service": "ags",
+      "service": "domain",
+      "path": "^api/v1/my\\-domains$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "domain",
+      "path": "^api/v1/my\\-domains$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "domain",
+      "path": "^api/v1/my\\-domains/[^/]+/dns\\-records$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "domain",
+      "path": "^api/v1/my\\-domains/[^/]+/verify\\-dns$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "domain",
       "path": "^api/v1/domains$",
       "permission": [
         "domains.list"
@@ -543,11 +669,211 @@
       "needAuthorization": true
     },
     {
+      "method": "patch",
+      "service": "domain",
+      "path": "^api/v1/domains/[^/]+$",
+      "permission": [
+        "domains.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "domain",
+      "path": "^api/v1/domains/[^/]+/verify\\-dns$",
+      "permission": [
+        "domains.verifyDns"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
       "method": "get",
-      "service": "ags",
+      "service": "domain",
       "path": "^api/v1/domains/[^/]+/dns\\-records$",
       "permission": [
         "domains.dnsRecords"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "domain",
+      "path": "^api/v1/settings/dns/verify$",
+      "permission": [
+        "settings.verifyDns"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "domain",
+      "path": "^api/v1/settings/dns/switch\\-to\\-domain$",
+      "permission": [
+        "settings.switchToDomain"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "domain",
+      "path": "^api/v1/settings/ssl/certbot\\-status$",
+      "permission": [
+        "settings.sslStatus"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "domain",
+      "path": "^api/v1/settings/ssl/install\\-certbot$",
+      "permission": [
+        "settings.sslInstall"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "domain",
+      "path": "^api/v1/settings/ssl/issue$",
+      "permission": [
+        "settings.sslIssue"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/users$",
+      "permission": [
+        "users.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/users$",
+      "permission": [
+        "users.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/users/[^/]+$",
+      "permission": [
+        "users.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "ags",
+      "path": "^api/v1/users/[^/]+$",
+      "permission": [
+        "users.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "ags",
+      "path": "^api/v1/users/[^/]+$",
+      "permission": [
+        "users.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "put",
+      "service": "ags",
+      "path": "^api/v1/users/[^/]+/access$",
+      "permission": [
+        "users.assignAccess"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/roles$",
+      "permission": [
+        "roles.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/roles$",
+      "permission": [
+        "roles.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/roles/[^/]+$",
+      "permission": [
+        "roles.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "ags",
+      "path": "^api/v1/roles/[^/]+$",
+      "permission": [
+        "roles.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "ags",
+      "path": "^api/v1/roles/[^/]+$",
+      "permission": [
+        "roles.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "put",
+      "service": "ags",
+      "path": "^api/v1/roles/[^/]+/permissions$",
+      "permission": [
+        "roles.assignPermissions"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/permissions$",
+      "permission": [
+        "permissions.list"
       ],
       "needAuthentication": true,
       "needAuthorization": true

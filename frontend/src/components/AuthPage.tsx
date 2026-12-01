@@ -20,6 +20,7 @@ import { api, ApiError, setStoredToken } from "../services/api";
 import type { AuthUser } from "../types/api";
 import { BrandLogo } from "./BrandLogo";
 import { NetworkCanvas } from "./NetworkCanvas";
+import { ButtonSpinner } from "./UiFeedback";
 
 interface AuthPageProps {
   lang: Lang;
@@ -210,9 +211,10 @@ export function AuthPage({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold text-sm shadow-md shadow-emerald-600/20 transition cursor-pointer"
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-md shadow-emerald-600/20 transition cursor-pointer inline-flex items-center justify-center gap-2"
                 >
-                  {loading ? t.auth.submitting : t.auth.submit}
+                  {loading && <ButtonSpinner className="w-4 h-4" />}
+                  <span>{loading ? t.auth.submitting : t.auth.submit}</span>
                 </button>
               </form>
 
@@ -280,9 +282,10 @@ export function AuthPage({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold text-sm shadow-md shadow-emerald-600/20 transition cursor-pointer"
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-md shadow-emerald-600/20 transition cursor-pointer inline-flex items-center justify-center gap-2"
                 >
-                  {loading ? t.auth.submitting : t.auth.forgotSubmit}
+                  {loading && <ButtonSpinner className="w-4 h-4" />}
+                  <span>{loading ? t.auth.submitting : t.auth.forgotSubmit}</span>
                 </button>
               </form>
 

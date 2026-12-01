@@ -72,6 +72,32 @@ impl DnsInspector for MockDnsInspector {
             can_switch_to_domain: points,
         }
     }
+
+    async fn query_records(&self, name: &str, record_type: &str) -> Vec<String> {
+        if name.contains("unverified.") {
+            return Vec::new();
+        }
+        match record_type.to_uppercase().as_str() {
+            "MX" => vec![format!("10 mail.{}", name)],
+            "CNAME" => {
+                let base = name
+                    .strip_prefix("autoconfig.")
+                    .or_else(|| name.strip_prefix("autodiscover."))
+                    .unwrap_or(name);
+                vec![format!("mail.{}.", base)]
+            }
+            "TXT" => {
+                if let Some(base) = name.strip_prefix("_dmarc.") {
+                    vec![format!("v=DMARC1; p=quarantine; rua=mailto:dmarc@{}", base)]
+                } else if !name.contains("._domainkey.") {
+                    vec![format!("v=spf1 mx a:mail.{} -all", name)]
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
 }
 
 struct MockCertbotManager {
@@ -955,7 +981,7 @@ async fn registry_sync_populates_tables_and_resyncs_cleanly() {
         .list_endpoints_with_permissions()
         .await
         .unwrap();
-    assert_eq!(items.len(), 56);
+    assert_eq!(items.len(), 91);
     let tenant_show = items
         .iter()
         .find(|i| i.endpoint.method == "get" && i.endpoint.path == "^api/v1/tenants/[^/]+$")
@@ -983,7 +1009,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(first.created, "[memory] first bootstrap creates admin");
-    assert_eq!(first.assigned_permissions_count, 52);
+    assert_eq!(first.assigned_permissions_count, 75);
 
     let second = mem_state
         .bootstrap_ags_access(
@@ -997,7 +1023,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .expect("bootstrap result");
     assert!(!second.created, "[memory] ignores duplicate by email");
     assert_eq!(second.user_id, first.user_id);
-    assert_eq!(second.assigned_permissions_count, 52);
+    assert_eq!(second.assigned_permissions_count, 75);
 
     let third = mem_state
         .bootstrap_ags_access(
@@ -1027,7 +1053,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(created_email_only.created);
-    assert_eq!(created_email_only.assigned_permissions_count, 52);
+    assert_eq!(created_email_only.assigned_permissions_count, 75);
 
     // 3. Postgres backend when TEST_DATABASE_URL is set
     if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
@@ -1063,7 +1089,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .unwrap()
                 .expect("pg bootstrap");
             assert!(pg_first.created, "[postgres] first bootstrap creates admin");
-            assert_eq!(pg_first.assigned_permissions_count, 52);
+            assert_eq!(pg_first.assigned_permissions_count, 75);
 
             let pg_second = pg_state
                 .bootstrap_ags_access(
@@ -1077,7 +1103,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .expect("pg bootstrap");
             assert!(!pg_second.created, "[postgres] ignores duplicate by email");
             assert_eq!(pg_second.user_id, pg_first.user_id);
-            assert_eq!(pg_second.assigned_permissions_count, 52);
+            assert_eq!(pg_second.assigned_permissions_count, 75);
         }
     }
 }
@@ -1310,6 +1336,203 @@ async fn verify_one_click_auth_for_state(backend: &str, state: AppState) {
         assert_eq!(status, StatusCode::OK, "[{backend}] forgot-password {em}");
         assert_eq!(fp_body["data"]["email"], em);
     }
+
+    // 9. Self-service profile update & password change (auth-only, no ACL permission needed)
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        "/api/v1/auth/me",
+        Some(json!({ "username": "unauthed" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "[{backend}] PATCH /auth/me requires token");
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/change-password",
+        Some(json!({ "currentPassword": "SecretPassword1", "newPassword": "NewPassword9" })),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "[{backend}] POST /auth/change-password requires token"
+    );
+
+    let (status, patched_me) = send_req_with_auth(
+        &app,
+        "PATCH",
+        "/api/v1/auth/me",
+        Some(json!({
+            "username": "CustomerUser",
+            "countryCode": "+98",
+            "phone": "9121234567"
+        })),
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] regular user updates own profile");
+    assert_eq!(patched_me["data"]["user"]["username"], "customeruser");
+    assert_eq!(patched_me["data"]["user"]["countryCode"], "+98");
+    assert_eq!(patched_me["data"]["user"]["phone"], "9121234567");
+    let patched_updated_at = patched_me["data"]["user"]["updatedAt"].as_str().unwrap().to_string();
+
+    // No-op PATCH /auth/me does not bump updatedAt
+    let (status, noop_me) = send_req_with_auth(
+        &app,
+        "PATCH",
+        "/api/v1/auth/me",
+        Some(json!({ "username": "customeruser" })),
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        noop_me["data"]["user"]["updatedAt"].as_str().unwrap(),
+        patched_updated_at
+    );
+
+    // Wrong current password -> 422
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/change-password",
+        Some(json!({ "currentPassword": "WrongCurrent", "newPassword": "NewPassword9" })),
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] wrong current password 422");
+
+    // Valid password change -> 200 and can login with new password
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/change-password",
+        Some(json!({ "currentPassword": "SecretPassword1", "newPassword": "NewPassword9" })),
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] user changes own password");
+
+    let (status, relogin) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "customeruser", "password": "NewPassword9" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] login with new password succeeds");
+    assert_eq!(relogin["data"]["isNewUser"], false);
+
+    // 10. User-scoped self-service /api/v1/my-domains (auth-only, isolated per user)
+    let (status, _) = send_req_with_auth(&app, "GET", "/api/v1/my-domains", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "[{backend}] my-domains requires token");
+
+    let (status, my_dom_created) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-domains",
+        Some(json!({ "domain": "MyBrand.Example.com" })),
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "[{backend}] user creates own domain");
+    assert_eq!(my_dom_created["data"]["domain"]["domain"], "mybrand.example.com");
+    assert_eq!(my_dom_created["data"]["domain"]["adminPermit"], false);
+    assert_eq!(my_dom_created["data"]["domain"]["dnsStatus"], "pending");
+    assert_eq!(my_dom_created["data"]["domain"]["mxVerified"], false);
+    assert!(my_dom_created["data"]["domain"].get("dkimPrivateKey").is_none());
+    assert_eq!(
+        my_dom_created["data"]["dnsRecords"].as_array().unwrap().len(),
+        6
+    );
+    let my_dom_id = my_dom_created["data"]["domain"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (status, my_dom_list) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-domains?page[number]=1&page[size]=10&filter[domain]=mybrand",
+        None,
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] list own domains");
+    assert_eq!(my_dom_list["data"]["domains"].as_array().unwrap().len(), 1);
+
+    let (status, my_dns_list) = send_req_with_auth(
+        &app,
+        "GET",
+        &format!("/api/v1/my-domains/{my_dom_id}/dns-records?page[number]=1&page[size]=10"),
+        None,
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] list own domain DNS records");
+    assert_eq!(my_dns_list["data"]["dnsRecords"].as_array().unwrap().len(), 6);
+
+    // Admin user cannot see another user's domain in /my-domains or its DNS records
+    let (status, admin_my_doms) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-domains",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(admin_my_doms["data"]["domains"].as_array().unwrap().is_empty());
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "GET",
+        &format!("/api/v1/my-domains/{my_dom_id}/dns-records"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "[{backend}] another user cannot access my-domains DNS records"
+    );
+
+    // Admin grants adminPermit via PATCH /api/v1/domains/{id}
+    let (status, permit_res) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/domains/{my_dom_id}"),
+        Some(json!({ "adminPermit": true })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] admin grants adminPermit");
+    assert_eq!(permit_res["data"]["domain"]["adminPermit"], true);
+    let permit_updated_at = permit_res["data"]["domain"]["updatedAt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // No-op PATCH /api/v1/domains/{id} preserves updatedAt
+    let (status, permit_noop) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/domains/{my_dom_id}"),
+        Some(json!({ "adminPermit": true })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        permit_noop["data"]["domain"]["updatedAt"].as_str().unwrap(),
+        permit_updated_at
+    );
 }
 
 #[tokio::test]
@@ -1502,6 +1725,36 @@ async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "[{backend}] repeat delete 404");
 
+    // Secret setting masks value in API responses
+    let (status, secret_created) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/settings",
+        Some(json!({
+            "category": "security",
+            "title": "Provider API Token",
+            "key": "security.provider_token",
+            "value": "super-secret-token",
+            "isSecret": true
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "[{backend}] create secret setting");
+    assert_eq!(secret_created["data"]["setting"]["isSecret"], true);
+    assert_eq!(secret_created["data"]["setting"]["value"], "********");
+    let secret_id = secret_created["data"]["setting"]["id"].as_str().unwrap();
+    let (status, secret_fetched) = send_req_with_auth(
+        &app,
+        "GET",
+        &format!("/api/v1/settings/{secret_id}"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(secret_fetched["data"]["setting"]["value"], "********");
+
     // 4. DNS verification & switch_to_domain locks domain and creates domain + Stalwart DNS records
     let (status, _) = send_req_with_auth(
         &app,
@@ -1524,8 +1777,35 @@ async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
     assert_eq!(status, StatusCode::OK, "[{backend}] switch to domain");
     assert_eq!(switched["data"]["domain"]["domain"], "panel.smtpilot.test");
     assert_eq!(switched["data"]["domain"]["adminPermit"], true);
+    assert_eq!(switched["data"]["domain"]["dnsStatus"], "pending");
+    assert_eq!(switched["data"]["domain"]["mxVerified"], false);
+    assert_eq!(switched["data"]["domain"]["dkimSelector"], "smtpilot1");
+    assert!(
+        switched["data"]["domain"]["dkimPublicKey"]
+            .as_str()
+            .is_some_and(|s| s.contains("v=DKIM1")),
+        "[{backend}] dkimPublicKey present"
+    );
+    assert!(
+        switched["data"]["domain"].get("dkimPrivateKey").is_none(),
+        "[{backend}] dkimPrivateKey must never be serialized"
+    );
+    assert!(
+        switched["data"]["domain"]["meta"]
+            .get("dkimPrivateKeyPem")
+            .is_none(),
+        "[{backend}] dkimPrivateKeyPem must not be in meta"
+    );
     let dns_records = switched["data"]["dnsRecords"].as_array().unwrap();
-    assert_eq!(dns_records.len(), 9, "[{backend}] 9 Stalwart-style DNS records generated");
+    assert_eq!(dns_records.len(), 8, "[{backend}] 8 DNS records generated (2 A + 6 mail)");
+    let mx_rec = dns_records
+        .iter()
+        .find(|r| r["type"] == "mx")
+        .expect("MX record present");
+    assert_eq!(mx_rec["priority"], 10);
+    assert_eq!(mx_rec["purpose"], "inbound_mx");
+    assert_eq!(mx_rec["verificationStatus"], "pending");
+    assert_eq!(mx_rec["value"], "mail.panel.smtpilot.test");
 
     // Repeated switch_to_domain is rejected with 422 because panel domain is locked
     let locked_req = Request::builder()
@@ -1575,7 +1855,7 @@ async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
         .await
         .unwrap();
     let recs_res: Value = serde_json::from_slice(&recs_bytes).unwrap();
-    assert_eq!(recs_res["data"]["dnsRecords"].as_array().unwrap().len(), 9);
+    assert_eq!(recs_res["data"]["dnsRecords"].as_array().unwrap().len(), 8);
 
     // 6. SSL / Certbot flow (switch ssl.mode=internal, check status, install, issue)
     let mode_req = Request::builder()
@@ -1645,20 +1925,26 @@ async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
         "/etc/letsencrypt/live/panel.smtpilot.test/privkey.pem"
     );
 
-    let doms_after_req = Request::builder()
+    let ssl_settings_req = Request::builder()
         .method("GET")
-        .uri("/api/v1/domains")
+        .uri("/api/v1/settings?category=ssl")
         .header("host", "panel.smtpilot.test:1234")
         .header("authorization", &admin_header)
         .body(Body::empty())
         .unwrap();
-    let doms_after_resp = app.clone().oneshot(doms_after_req).await.unwrap();
-    assert_eq!(doms_after_resp.status(), StatusCode::OK);
-    let doms_after_bytes = axum::body::to_bytes(doms_after_resp.into_body(), usize::MAX)
+    let ssl_settings_resp = app.clone().oneshot(ssl_settings_req).await.unwrap();
+    assert_eq!(ssl_settings_resp.status(), StatusCode::OK);
+    let ssl_settings_bytes = axum::body::to_bytes(ssl_settings_resp.into_body(), usize::MAX)
         .await
         .unwrap();
-    let doms_after_ssl: Value = serde_json::from_slice(&doms_after_bytes).unwrap();
-    assert_eq!(doms_after_ssl["data"]["domains"][0]["sslStatus"], "valid");
+    let ssl_settings_res: Value = serde_json::from_slice(&ssl_settings_bytes).unwrap();
+    let ssl_status_val = ssl_settings_res["data"]["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "ssl.status")
+        .and_then(|s| s["value"].as_str());
+    assert_eq!(ssl_status_val, Some("valid"));
 
     // 7. Host enforcement: /api/v1/health bypasses, other IP host requests return 403, domain host allowed
     let health_ip_req = Request::builder()
@@ -1697,6 +1983,26 @@ async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
         .unwrap();
     let sitemap_resp = app.oneshot(sitemap_req).await.unwrap();
     assert_eq!(sitemap_resp.status(), StatusCode::OK, "[{backend}] sitemap.xml");
+
+    // 8. Verify endpoints.json assigns domain/DNS/SSL endpoints to service "domain"
+    let endpoints_raw =
+        std::fs::read_to_string(dir.join("endpoints.json")).expect("read endpoints.json");
+    let endpoints_json: Value = serde_json::from_str(&endpoints_raw).unwrap();
+    let domain_eps: Vec<&Value> = endpoints_json["endpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|ep| {
+            let p = ep["path"].as_str().unwrap_or("");
+            p.starts_with("^api/v1/domains")
+                || p.starts_with("^api/v1/settings/dns/")
+                || p.starts_with("^api/v1/settings/ssl/")
+        })
+        .collect();
+    assert_eq!(domain_eps.len(), 9);
+    for ep in domain_eps {
+        assert_eq!(ep["service"], "domain", "endpoint {} must belong to domain service", ep["path"]);
+    }
 }
 
 #[tokio::test]
@@ -1738,4 +2044,815 @@ async fn settings_seed_crud_dns_verify_and_domain_lock() {
             verify_settings_flow_for_state("postgres", pg_state).await;
         }
     }
+}
+
+async fn verify_ags_access_flow_for_state(backend: &str, state: AppState) {
+    state.sync_registered_endpoints().await.unwrap();
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../registries");
+    state
+        .bootstrap_ags_access(
+            &dir,
+            Some("admin".to_string()),
+            Some("admin@smtpilot.test".to_string()),
+            Some("AdminPass123!".to_string()),
+        )
+        .await
+        .unwrap();
+    let app = smtpilot_api::build_router(state);
+
+    let (status, login) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "admin", "password": "AdminPass123!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] admin login");
+    let admin_header = format!("Bearer {}", login["data"]["token"].as_str().unwrap());
+
+    // 1. List permissions
+    let (status, perms_res) =
+        send_req_with_auth(&app, "GET", "/api/v1/permissions?page[size]=200", None, Some(&admin_header))
+            .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] list permissions");
+    let perms = perms_res["data"]["permissions"].as_array().unwrap();
+    assert!(perms.len() >= 50, "[{backend}] expected >=50 permissions");
+
+    // 2. Role CRUD + sync permissions + noop PATCH + DELETE 204/404
+    let (status, role_created) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/roles",
+        Some(json!({
+            "key": "auditor",
+            "title": "Security Auditor",
+            "permissions": ["users.list", "roles.list"]
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "[{backend}] create role");
+    let role_id = role_created["data"]["role"]["id"].as_str().unwrap().to_string();
+    let initial_updated_at = role_created["data"]["role"]["updatedAt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // No-op PATCH must not change updatedAt
+    let (status, role_noop) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/roles/{role_id}"),
+        Some(json!({ "title": "Security Auditor" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] noop role patch");
+    assert_eq!(
+        role_noop["data"]["role"]["updatedAt"].as_str().unwrap(),
+        initial_updated_at
+    );
+
+    // Sync role permissions
+    let (status, role_synced) = send_req_with_auth(
+        &app,
+        "PUT",
+        &format!("/api/v1/roles/{role_id}/permissions"),
+        Some(json!({ "permissions": ["users.list", "permissions.list"] })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] sync role permissions");
+    assert_eq!(
+        role_synced["data"]["role"]["permissions"],
+        json!(["permissions.list", "users.list"])
+    );
+
+    // 3. User CRUD + sync access (roles + direct permissions) + DELETE 204/404
+    let (status, user_created) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/users",
+        Some(json!({
+            "username": "OpsUser",
+            "email": "Ops@Smtpilot.Test",
+            "password": "Secret123!",
+            "roles": ["auditor"],
+            "permissions": ["tenants.list"]
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "[{backend}] create user");
+    assert_eq!(user_created["data"]["user"]["username"], "opsuser");
+    assert_eq!(user_created["data"]["user"]["email"], "ops@smtpilot.test");
+    let user_id = user_created["data"]["user"]["id"].as_str().unwrap().to_string();
+    assert_eq!(user_created["data"]["user"]["roles"], json!(["auditor"]));
+    assert_eq!(
+        user_created["data"]["user"]["directPermissions"],
+        json!(["tenants.list"])
+    );
+    assert_eq!(
+        user_created["data"]["user"]["effectivePermissions"],
+        json!(["permissions.list", "tenants.list", "users.list"])
+    );
+
+    // Update user status via PATCH
+    let (status, user_patched) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/users/{user_id}"),
+        Some(json!({ "status": "inactive" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] patch user status");
+    assert_eq!(user_patched["data"]["user"]["status"], "inactive");
+
+    // Sync user access
+    let (status, user_synced) = send_req_with_auth(
+        &app,
+        "PUT",
+        &format!("/api/v1/users/{user_id}/access"),
+        Some(json!({
+            "roles": ["user", "auditor"],
+            "permissions": ["settings.list"]
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] sync user access");
+    assert_eq!(
+        user_synced["data"]["user"]["directPermissions"],
+        json!(["settings.list"])
+    );
+    assert!(user_synced["data"]["user"]["effectivePermissions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("settings.list")));
+    assert!(user_synced["data"]["user"]["effectivePermissions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("users.list")));
+
+    // LIKE filtering & 10-per-page pagination on users and roles
+    let (status, filtered_users) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/users?page[number]=1&page[size]=10&filter[username]=ops&filter[email]=smtpilot",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] filter users");
+    assert_eq!(filtered_users["data"]["meta"]["perPage"], 10);
+    assert_eq!(filtered_users["data"]["users"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered_users["data"]["users"][0]["username"], "opsuser");
+
+    let (status, filtered_roles) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/roles?page[number]=1&page[size]=10&filter[key]=aud&filter[title]=security",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] filter roles");
+    assert_eq!(filtered_roles["data"]["meta"]["perPage"], 10);
+    assert_eq!(filtered_roles["data"]["roles"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered_roles["data"]["roles"][0]["key"], "auditor");
+
+    // Delete user (204 then 404)
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/users/{user_id}"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "[{backend}] delete user 204");
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/users/{user_id}"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "[{backend}] delete user 404");
+
+    // Delete role (204 then 404)
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/roles/{role_id}"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "[{backend}] delete role 204");
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/roles/{role_id}"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "[{backend}] delete role 404");
+}
+
+#[tokio::test]
+async fn ags_users_roles_and_permissions_management() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let mem_repos = Repositories::from_store(mem_store);
+    let mut mem_adapters = test_adapters();
+    mem_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        mem_adapters.token_service.clone(),
+        mem_repos.users.clone(),
+    ));
+    let mem_state = AppState::from_parts(mem_repos, mem_adapters);
+    verify_ags_access_flow_for_state("memory", mem_state).await;
+
+    if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
+        if !admin_url.trim().is_empty() {
+            let db_name = format!("smtpilot_test_{}", Uuid::new_v4().simple());
+            let admin_pool = PgPoolOptions::new()
+                .max_connections(2)
+                .connect(&admin_url)
+                .await
+                .unwrap();
+            sqlx::query(&format!(r#"CREATE DATABASE "{}""#, db_name))
+                .execute(&admin_pool)
+                .await
+                .unwrap();
+            admin_pool.close().await;
+
+            let test_url = replace_db_name(&admin_url, &db_name);
+            let pg_store = PgStore::connect(&test_url, 5).await.unwrap();
+            pg_store.run_migrations().await.unwrap();
+            let pg_repos = Repositories::from_store(Arc::new(pg_store));
+            let mut pg_adapters = test_adapters();
+            pg_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+                pg_adapters.token_service.clone(),
+                pg_repos.users.clone(),
+            ));
+            let pg_state = AppState::from_parts(pg_repos, pg_adapters);
+            verify_ags_access_flow_for_state("postgres", pg_state).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_managed_domain_live_dns_verification() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let mem_repos = Repositories::from_store(mem_store);
+    let mut mem_adapters = test_adapters();
+    mem_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        mem_adapters.token_service.clone(),
+        mem_repos.users.clone(),
+    ));
+    let state = AppState::from_parts(mem_repos, mem_adapters);
+    state.sync_registered_endpoints().await.unwrap();
+    state
+        .bootstrap_ags_access(
+            &smtpilot_api::registry::default_registries_dir(),
+            Some("admin".to_string()),
+            Some("admin@smtpilot.local".to_string()),
+            Some("AdminPassword123!".to_string()),
+        )
+        .await
+        .unwrap();
+    let app = smtpilot_api::build_router(state);
+
+    // 1. Login/register user1 & user2
+    let (status, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "dnsuser1@example.com", "password": "UserPass123!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let user1_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    let (status, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "dnsuser2@example.com", "password": "UserPass123!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let user2_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    // 2. Admin login
+    let (status, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "admin", "password": "AdminPassword123!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let admin_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    // 3. User1 creates a domain
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-domains",
+        Some(json!({ "domain": "verifyme.example.com" })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let domain_id = body["data"]["domain"]["id"].as_str().unwrap().to_string();
+
+    // 4. User1 verifies DNS -> partial (MX, SPF, DMARC, autoconfig, autodiscover = 5/6)
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        &format!("/api/v1/my-domains/{domain_id}/verify-dns"),
+        None,
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["verifiedCount"], 5);
+    assert_eq!(body["data"]["totalCount"], 6);
+    assert_eq!(body["data"]["domain"]["dnsStatus"], "partial");
+    assert_eq!(body["data"]["domain"]["mxVerified"], true);
+    assert_eq!(body["data"]["domain"]["spfVerified"], true);
+    assert_eq!(body["data"]["domain"]["dmarcVerified"], true);
+    assert!(body["data"]["domain"]["lastDnsCheckedAt"].is_string());
+
+    // 5. User2 cannot verify User1's domain (404)
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        &format!("/api/v1/my-domains/{domain_id}/verify-dns"),
+        None,
+        Some(&user2_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 6. Admin can verify via /api/v1/domains/{id}/verify-dns
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        &format!("/api/v1/domains/{domain_id}/verify-dns"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["verifiedCount"], 5);
+
+    // 7. Unverified domain stays pending with failed records
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-domains",
+        Some(json!({ "domain": "unverified.example.com" })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let unverified_id = body["data"]["domain"]["id"].as_str().unwrap().to_string();
+
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        &format!("/api/v1/my-domains/{unverified_id}/verify-dns"),
+        None,
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["verifiedCount"], 0);
+    assert_eq!(body["data"]["domain"]["dnsStatus"], "pending");
+    let recs = body["data"]["dnsRecords"].as_array().unwrap();
+    assert!(recs.iter().all(|r| r["verificationStatus"] == "failed"));
+}
+
+#[tokio::test]
+async fn test_mail_accounts_lifecycle_and_domain_gates() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let mem_repos = Repositories::from_store(mem_store);
+    let mut mem_adapters = test_adapters();
+    mem_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        mem_adapters.token_service.clone(),
+        mem_repos.users.clone(),
+    ));
+    let domain_repo = mem_repos.managed_domains.clone();
+    let state = AppState::from_parts(mem_repos, mem_adapters);
+    state.sync_registered_endpoints().await.unwrap();
+    state
+        .bootstrap_ags_access(
+            &smtpilot_api::registry::default_registries_dir(),
+            Some("admin".to_string()),
+            Some("admin@smtpilot.local".to_string()),
+            Some("AdminPassword123!".to_string()),
+        )
+        .await
+        .unwrap();
+    let app = smtpilot_api::build_router(state);
+
+    // 1. Login user1, user2, admin
+    let (_, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "mbuser1@example.com", "password": "UserPass123!" })),
+    )
+    .await;
+    let user1_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    let (_, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "mbuser2@example.com", "password": "UserPass123!" })),
+    )
+    .await;
+    let user2_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    let (_, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "admin", "password": "AdminPassword123!" })),
+    )
+    .await;
+    let admin_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    // 2. User1 creates domain -> adminPermit = false, dnsStatus = pending
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-domains",
+        Some(json!({ "domain": "mailbox.example.com" })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let domain_id_str = body["data"]["domain"]["id"].as_str().unwrap().to_string();
+    let domain_id = Uuid::parse_str(&domain_id_str).unwrap();
+
+    // 3. Cannot create mail account when adminPermit = false (422)
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail-accounts",
+        Some(json!({
+            "domainId": domain_id_str,
+            "localPart": "info",
+            "password": "MailPassword123!"
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 4. Admin grants permit, but dnsStatus is still pending -> 422
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/domains/{domain_id_str}"),
+        Some(json!({ "adminPermit": true })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail-accounts",
+        Some(json!({
+            "domainId": domain_id_str,
+            "localPart": "info",
+            "password": "MailPassword123!"
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 5. Mark domain dnsStatus = verified -> now mail account creation succeeds (201)
+    let mut dom = domain_repo.find_domain_by_id(domain_id).await.unwrap().unwrap();
+    dom.dns_status = smtpilot_domain::DomainDnsStatus::Verified;
+    domain_repo.save_domain(dom).await.unwrap();
+
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail-accounts",
+        Some(json!({
+            "domainId": domain_id_str,
+            "localPart": "Info",
+            "displayName": "Info Desk",
+            "password": "MailPassword123!",
+            "quotaMb": 2048,
+            "dailySendLimit": 1000
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["data"]["mailAccount"]["email"], "info@mailbox.example.com");
+    assert!(body["data"]["mailAccount"].get("passwordHash").is_none());
+    let account_id = body["data"]["mailAccount"]["id"].as_str().unwrap().to_string();
+    let created_updated_at = body["data"]["mailAccount"]["updatedAt"].as_str().unwrap().to_string();
+
+    // 6. Duplicate localPart -> 422
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail-accounts",
+        Some(json!({
+            "domainId": domain_id_str,
+            "localPart": "info",
+            "password": "MailPassword123!"
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 7. No-op PATCH does not change updatedAt
+    let (status, body) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-mail-accounts/{account_id}"),
+        Some(json!({ "quotaMb": 2048 })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["mailAccount"]["updatedAt"], created_updated_at);
+
+    // 8. Explicit null on required quotaMb -> 422
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-mail-accounts/{account_id}"),
+        Some(json!({ "quotaMb": null })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 9. Cross-user PATCH & DELETE -> 404
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-mail-accounts/{account_id}"),
+        Some(json!({ "status": "suspended" })),
+        Some(&user2_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/my-mail-accounts/{account_id}"),
+        None,
+        Some(&user2_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 10. Admin list & Owner DELETE (204 then 404)
+    let (status, body) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/mail-accounts",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["mailAccounts"].as_array().unwrap().len(), 1);
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/my-mail-accounts/{account_id}"),
+        None,
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/my-mail-accounts/{account_id}"),
+        None,
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn test_mailbox_http_send_and_logs() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let mem_repos = Repositories::from_store(mem_store);
+    let mut mem_adapters = test_adapters();
+    mem_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        mem_adapters.token_service.clone(),
+        mem_repos.users.clone(),
+    ));
+    let domain_repo = mem_repos.managed_domains.clone();
+    let state = AppState::from_parts(mem_repos, mem_adapters);
+    state.sync_registered_endpoints().await.unwrap();
+    state
+        .bootstrap_ags_access(
+            &smtpilot_api::registry::default_registries_dir(),
+            Some("admin".to_string()),
+            Some("admin@smtpilot.local".to_string()),
+            Some("AdminPassword123!".to_string()),
+        )
+        .await
+        .unwrap();
+    let app = smtpilot_api::build_router(state);
+
+    // 1. Login user1, user2, admin
+    let (_, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "senduser1@example.com", "password": "UserPass123!" })),
+    )
+    .await;
+    let user1_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    let (_, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "senduser2@example.com", "password": "UserPass123!" })),
+    )
+    .await;
+    let user2_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    let (_, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "admin", "password": "AdminPassword123!" })),
+    )
+    .await;
+    let admin_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    // 2. User1 creates domain, admin approves & marks verified
+    let (_, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-domains",
+        Some(json!({ "domain": "sendbox.example.com" })),
+        Some(&user1_header),
+    )
+    .await;
+    let domain_id_str = body["data"]["domain"]["id"].as_str().unwrap().to_string();
+    let domain_id = Uuid::parse_str(&domain_id_str).unwrap();
+
+    send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/domains/{domain_id_str}"),
+        Some(json!({ "adminPermit": true })),
+        Some(&admin_header),
+    )
+    .await;
+
+    let mut dom = domain_repo.find_domain_by_id(domain_id).await.unwrap().unwrap();
+    dom.dns_status = smtpilot_domain::DomainDnsStatus::Verified;
+    domain_repo.save_domain(dom).await.unwrap();
+
+    // 3. Create mailbox with dailySendLimit = 1
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail-accounts",
+        Some(json!({
+            "domainId": domain_id_str,
+            "localPart": "hello",
+            "displayName": "Hello Sender",
+            "password": "MailPassword123!",
+            "dailySendLimit": 1
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mailbox_id = body["data"]["mailAccount"]["id"].as_str().unwrap().to_string();
+
+    // 4. Send email from active mailbox -> 201 Created, dkimSigned = true, status = dry_run
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": mailbox_id,
+            "toEmail": "recipient@external.test",
+            "subject": "Phase 4 Test",
+            "htmlBody": "<p>Hello from SMTPilot</p>"
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["data"]["mailLog"]["dkimSigned"], true);
+    assert_eq!(body["data"]["mailLog"]["status"], "dry_run");
+    assert_eq!(body["data"]["mailLog"]["fromEmail"], "hello@sendbox.example.com");
+    assert!(body["data"]["rawRfc822"].as_str().unwrap().contains("DKIM-Signature:"));
+
+    // 5. Cross-user send -> 404
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": mailbox_id,
+            "toEmail": "recipient@external.test",
+            "subject": "Hijack",
+            "textBody": "No"
+        })),
+        Some(&user2_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 6. Daily limit reached -> 422
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": mailbox_id,
+            "toEmail": "recipient@external.test",
+            "subject": "Second today",
+            "textBody": "Over limit"
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 7. Logs visible in /my-mail/logs and /mail/logs
+    let (status, body) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-mail/logs",
+        None,
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["mailLogs"].as_array().unwrap().len(), 1);
+
+    let (status, body) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/mail/logs",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["mailLogs"].as_array().unwrap().len(), 1);
+
+    // 8. Suspend mailbox -> send returns 422
+    send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-mail-accounts/{mailbox_id}"),
+        Some(json!({ "status": "suspended" })),
+        Some(&user1_header),
+    )
+    .await;
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": mailbox_id,
+            "toEmail": "recipient@external.test",
+            "subject": "Suspended",
+            "textBody": "Should fail"
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }

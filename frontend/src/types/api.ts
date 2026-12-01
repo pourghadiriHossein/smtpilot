@@ -184,6 +184,7 @@ export interface Setting {
   title: string;
   key: string;
   value: string | null;
+  isSecret: boolean;
   meta: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -202,11 +203,16 @@ export interface ManagedDomain {
   id: string;
   userId: string;
   domain: string;
-  sslStatus: "valid" | "invalid";
-  privkeyPath: string | null;
-  fullchainPath: string | null;
   status: "active" | "inactive";
   adminPermit: boolean;
+  dkimSelector: string | null;
+  dkimPublicKey: string | null;
+  mxVerified: boolean;
+  spfVerified: boolean;
+  dkimVerified: boolean;
+  dmarcVerified: boolean;
+  dnsStatus: "pending" | "partial" | "verified";
+  lastDnsCheckedAt: string | null;
   meta: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -219,6 +225,11 @@ export interface DomainDnsRecord {
   name: string;
   value: string | null;
   ttl: number | null;
+  priority: number | null;
+  purpose: string | null;
+  verificationStatus: "pending" | "verified" | "failed";
+  verifiedAt: string | null;
+  lastCheckedAt: string | null;
   isProxied: boolean;
   providerRecordId: string | null;
   meta: Record<string, unknown>;
@@ -229,4 +240,70 @@ export interface DomainDnsRecord {
 export interface CertbotStatus {
   installed: boolean;
   version: string | null;
+}
+
+export interface AgsUser {
+  id: string;
+  username: string | null;
+  email: string | null;
+  countryCode: string | null;
+  phone: string | null;
+  status: "active" | "inactive";
+  emailVerifyAt: string | null;
+  phoneVerifyAt: string | null;
+  roles: string[];
+  directPermissions: string[];
+  effectivePermissions: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgsRole {
+  id: string;
+  key: string;
+  title: string;
+  permissions: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgsPermission {
+  id: string;
+  key: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MailAccount {
+  id: string;
+  domainId: string;
+  userId: string;
+  localPart: string;
+  email: string;
+  displayName: string | null;
+  quotaMb: number;
+  dailySendLimit: number;
+  status: "active" | "suspended";
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MailLog {
+  id: string;
+  mailAccountId: string;
+  domainId: string;
+  userId: string;
+  fromEmail: string;
+  toEmail: string;
+  subject: string;
+  bodyText: string | null;
+  bodyHtml: string | null;
+  messageId: string;
+  dkimSigned: boolean;
+  status: "queued" | "dry_run" | "delivered" | "failed";
+  smtpResponse: string | null;
+  createdAt: string;
+  updatedAt: string;
 }

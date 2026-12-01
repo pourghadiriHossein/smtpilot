@@ -1,4 +1,7 @@
 import type {
+  AgsPermission,
+  AgsRole,
+  AgsUser,
   ApiKey,
   ApiResponse,
   AuthResponse,
@@ -10,6 +13,8 @@ import type {
   InboundEvent,
   IpPool,
   IpReputationReport,
+  MailAccount,
+  MailLog,
   ManagedDomain,
   MimePreview,
   PaginationMeta,
@@ -25,6 +30,23 @@ import type {
 
 const BASE = "/api/v1";
 const TOKEN_STORAGE_KEY = "smtpilot_token";
+
+let inFlightCount = 0;
+const networkListeners = new Set<(count: number) => void>();
+
+function notifyNetworkListeners(): void {
+  for (const listener of networkListeners) {
+    listener(inFlightCount);
+  }
+}
+
+export function subscribeNetworkActivity(listener: (inFlight: number) => void): () => void {
+  networkListeners.add(listener);
+  listener(inFlightCount);
+  return () => {
+    networkListeners.delete(listener);
+  };
+}
 
 export class ApiError extends Error {
   status: number;
@@ -48,41 +70,67 @@ export function setStoredToken(token: string | null): void {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getStoredToken();
-  const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init?.headers ?? {})
+  inFlightCount += 1;
+  notifyNetworkListeners();
+  try {
+    const token = getStoredToken();
+    const res = await fetch(`${BASE}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init?.headers ?? {})
+      }
+    });
+
+    if (res.status === 204) {
+      return undefined as T;
     }
-  });
 
-  if (res.status === 204) {
-    return undefined as T;
+    const raw = await res.text();
+    let json: ApiResponse<T> | null = null;
+    if (raw.trim().length > 0) {
+      try {
+        json = JSON.parse(raw) as ApiResponse<T>;
+      } catch {
+        json = null;
+      }
+    }
+
+    if (!res.ok) {
+      const fallbackMsg =
+        raw.trim() || `Server error (HTTP ${res.status}). Check that backend is running.`;
+      throw new ApiError(res.status, json?.message || fallbackMsg);
+    }
+
+    if (!json) {
+      throw new ApiError(res.status, "Unexpected empty response from server.");
+    }
+
+    return json.data as T;
+  } finally {
+    inFlightCount = Math.max(0, inFlightCount - 1);
+    notifyNetworkListeners();
   }
+}
 
-  const raw = await res.text();
-  let json: ApiResponse<T> | null = null;
-  if (raw.trim().length > 0) {
-    try {
-      json = JSON.parse(raw) as ApiResponse<T>;
-    } catch {
-      json = null;
+function buildListQuery(params?: {
+  page?: number;
+  perPage?: number;
+  filters?: Record<string, string>;
+}): string {
+  const qs = new URLSearchParams();
+  qs.set("page[number]", String(params?.page ?? 1));
+  qs.set("page[size]", String(params?.perPage ?? 10));
+  if (params?.filters) {
+    for (const [k, v] of Object.entries(params.filters)) {
+      const trimmed = v.trim();
+      if (trimmed) {
+        qs.set(`filter[${k}]`, trimmed);
+      }
     }
   }
-
-  if (!res.ok) {
-    const fallbackMsg =
-      raw.trim() || `Server error (HTTP ${res.status}). Check that backend is running.`;
-    throw new ApiError(res.status, json?.message || fallbackMsg);
-  }
-
-  if (!json) {
-    throw new ApiError(res.status, "Unexpected empty response from server.");
-  }
-
-  return json.data as T;
+  return qs.toString();
 }
 
 export const api = {
@@ -99,6 +147,23 @@ export const api = {
     }),
 
   me: () => request<{ user: AuthUser }>("/auth/me"),
+
+  updateMe: (payload: {
+    username?: string | null;
+    email?: string | null;
+    countryCode?: string | null;
+    phone?: string | null;
+  }) =>
+    request<{ user: AuthUser }>("/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+
+  changeMyPassword: (payload: { currentPassword: string; newPassword: string }) =>
+    request<Record<string, never>>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
 
   getStats: () => request<{ stats: DashboardStats }>("/dashboard/stats"),
 
@@ -280,9 +345,271 @@ export const api = {
       body: JSON.stringify(payload)
     }),
 
-  listManagedDomains: () => request<{ domains: ManagedDomain[] }>("/domains?page[size]=50"),
-  listDomainDnsRecords: (domainId: string) =>
-    request<{ dnsRecords: DomainDnsRecord[] }>(`/domains/${domainId}/dns-records?page[size]=100`)
+  listManagedDomains: (params?: {
+    page?: number;
+    perPage?: number;
+    filters?: Record<string, string>;
+  }) =>
+    request<{ domains: ManagedDomain[]; meta: PaginationMeta }>(
+      `/domains?${buildListQuery({
+        page: params?.page ?? 1,
+        perPage: params?.perPage ?? 50,
+        filters: params?.filters
+      })}`
+    ),
+  updateManagedDomain: (
+    id: string,
+    payload: { adminPermit?: boolean; status?: "active" | "inactive" }
+  ) =>
+    request<{ domain: ManagedDomain }>(`/domains/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+  verifyManagedDomainDns: (id: string) =>
+    request<{
+      domain: ManagedDomain;
+      dnsRecords: DomainDnsRecord[];
+      verifiedCount: number;
+      totalCount: number;
+    }>(`/domains/${id}/verify-dns`, { method: "POST" }),
+  listDomainDnsRecords: (
+    domainId: string,
+    params?: { page?: number; perPage?: number; filters?: Record<string, string> }
+  ) =>
+    request<{ dnsRecords: DomainDnsRecord[]; meta: PaginationMeta }>(
+      `/domains/${domainId}/dns-records?${buildListQuery({
+        page: params?.page ?? 1,
+        perPage: params?.perPage ?? 100,
+        filters: params?.filters
+      })}`
+    ),
+
+  // User-scoped self-service Domains
+  listMyDomains: (params?: {
+    page?: number;
+    perPage?: number;
+    filters?: Record<string, string>;
+  }) =>
+    request<{ domains: ManagedDomain[]; meta: PaginationMeta }>(
+      `/my-domains?${buildListQuery({
+        page: params?.page ?? 1,
+        perPage: params?.perPage ?? 10,
+        filters: params?.filters
+      })}`
+    ),
+  createMyDomain: (payload: { domain: string }) =>
+    request<{ domain: ManagedDomain; dnsRecords: DomainDnsRecord[] }>("/my-domains", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  listMyDomainDnsRecords: (
+    domainId: string,
+    params?: { page?: number; perPage?: number; filters?: Record<string, string> }
+  ) =>
+    request<{ dnsRecords: DomainDnsRecord[]; meta: PaginationMeta }>(
+      `/my-domains/${domainId}/dns-records?${buildListQuery({
+        page: params?.page ?? 1,
+        perPage: params?.perPage ?? 10,
+        filters: params?.filters
+      })}`
+    ),
+  verifyMyDomainDns: (id: string) =>
+    request<{
+      domain: ManagedDomain;
+      dnsRecords: DomainDnsRecord[];
+      verifiedCount: number;
+      totalCount: number;
+    }>(`/my-domains/${id}/verify-dns`, { method: "POST" }),
+
+  // AGS Access Management (Users, Roles, Permissions)
+  listUsers: (params?: { page?: number; perPage?: number; filters?: Record<string, string> }) =>
+    request<{ users: AgsUser[]; meta: PaginationMeta }>(`/users?${buildListQuery(params)}`),
+  createUser: (payload: {
+    username?: string;
+    email?: string;
+    phone?: string;
+    password: string;
+    status?: "active" | "inactive";
+    roles?: string[];
+    permissions?: string[];
+  }) =>
+    request<{ user: AgsUser }>("/users", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  updateUser: (
+    id: string,
+    payload: {
+      username?: string | null;
+      email?: string | null;
+      password?: string;
+      status?: "active" | "inactive";
+    }
+  ) =>
+    request<{ user: AgsUser }>(`/users/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+  deleteUser: (id: string) => request<void>(`/users/${id}`, { method: "DELETE" }),
+  syncUserAccess: (id: string, payload: { roles?: string[]; permissions?: string[] }) =>
+    request<{ user: AgsUser }>(`/users/${id}/access`, {
+      method: "PUT",
+      body: JSON.stringify(payload)
+    }),
+
+  listRoles: (params?: { page?: number; perPage?: number; filters?: Record<string, string> }) =>
+    request<{ roles: AgsRole[]; meta: PaginationMeta }>(`/roles?${buildListQuery(params)}`),
+  createRole: (payload: { key: string; title: string; permissions?: string[] }) =>
+    request<{ role: AgsRole }>("/roles", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  updateRole: (id: string, payload: { key?: string; title?: string }) =>
+    request<{ role: AgsRole }>(`/roles/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+  deleteRole: (id: string) => request<void>(`/roles/${id}`, { method: "DELETE" }),
+  syncRolePermissions: (id: string, permissions: string[]) =>
+    request<{ role: AgsRole }>(`/roles/${id}/permissions`, {
+      method: "PUT",
+      body: JSON.stringify({ permissions })
+    }),
+
+  listPermissions: () => request<{ permissions: AgsPermission[] }>("/permissions?page[size]=200"),
+
+  // Mail Accounts (Mailboxes)
+  listMailAccounts: (params?: {
+    page?: number;
+    perPage?: number;
+    filters?: Record<string, string>;
+  }) =>
+    request<{ mailAccounts: MailAccount[]; meta: PaginationMeta }>(
+      `/mail-accounts?${buildListQuery({
+        page: params?.page ?? 1,
+        perPage: params?.perPage ?? 10,
+        filters: params?.filters
+      })}`
+    ),
+  createMailAccount: (payload: {
+    domainId: string;
+    localPart: string;
+    displayName?: string;
+    password: string;
+    quotaMb?: number;
+    dailySendLimit?: number;
+  }) =>
+    request<{ mailAccount: MailAccount }>("/mail-accounts", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  updateMailAccount: (
+    id: string,
+    payload: {
+      displayName?: string | null;
+      password?: string;
+      quotaMb?: number;
+      dailySendLimit?: number;
+      status?: "active" | "suspended";
+    }
+  ) =>
+    request<{ mailAccount: MailAccount }>(`/mail-accounts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+  deleteMailAccount: (id: string) =>
+    request<void>(`/mail-accounts/${id}`, { method: "DELETE" }),
+
+  listMyMailAccounts: (params?: {
+    page?: number;
+    perPage?: number;
+    filters?: Record<string, string>;
+  }) =>
+    request<{ mailAccounts: MailAccount[]; meta: PaginationMeta }>(
+      `/my-mail-accounts?${buildListQuery({
+        page: params?.page ?? 1,
+        perPage: params?.perPage ?? 10,
+        filters: params?.filters
+      })}`
+    ),
+  createMyMailAccount: (payload: {
+    domainId: string;
+    localPart: string;
+    displayName?: string;
+    password: string;
+    quotaMb?: number;
+    dailySendLimit?: number;
+  }) =>
+    request<{ mailAccount: MailAccount }>("/my-mail-accounts", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  updateMyMailAccount: (
+    id: string,
+    payload: {
+      displayName?: string | null;
+      password?: string;
+      quotaMb?: number;
+      dailySendLimit?: number;
+      status?: "active" | "suspended";
+    }
+  ) =>
+    request<{ mailAccount: MailAccount }>(`/my-mail-accounts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+  deleteMyMailAccount: (id: string) =>
+    request<void>(`/my-mail-accounts/${id}`, { method: "DELETE" }),
+
+  // Mailbox-backed HTTP Send & Logs
+  sendMail: (payload: {
+    mailAccountId: string;
+    toEmail: string;
+    subject: string;
+    htmlBody?: string;
+    textBody?: string;
+    unsubscribeUrl?: string;
+  }) =>
+    request<{ mailLog: MailLog; rawRfc822: string }>("/mail/send", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  listMailLogs: (params?: {
+    page?: number;
+    perPage?: number;
+    filters?: Record<string, string>;
+  }) =>
+    request<{ mailLogs: MailLog[]; meta: PaginationMeta }>(
+      `/mail/logs?${buildListQuery({
+        page: params?.page ?? 1,
+        perPage: params?.perPage ?? 10,
+        filters: params?.filters
+      })}`
+    ),
+  sendMyMail: (payload: {
+    mailAccountId: string;
+    toEmail: string;
+    subject: string;
+    htmlBody?: string;
+    textBody?: string;
+    unsubscribeUrl?: string;
+  }) =>
+    request<{ mailLog: MailLog; rawRfc822: string }>("/my-mail/send", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  listMyMailLogs: (params?: {
+    page?: number;
+    perPage?: number;
+    filters?: Record<string, string>;
+  }) =>
+    request<{ mailLogs: MailLog[]; meta: PaginationMeta }>(
+      `/my-mail/logs?${buildListQuery({
+        page: params?.page ?? 1,
+        perPage: params?.perPage ?? 10,
+        filters: params?.filters
+      })}`
+    )
 };
 
 export type { ApiResponse };

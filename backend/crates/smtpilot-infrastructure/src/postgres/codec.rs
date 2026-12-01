@@ -1,7 +1,8 @@
 use smtpilot_domain::{
-    AppError, DeliveryStatus, DnsRecordType, DomainStatus, InboundEventType, IpStatus,
-    ManagedDomainStatus, SettingCategory, SslStatus, StreamType, SuppressionReason, TenantStatus,
-    TrashFilter, UserStatus,
+    AppError, DeliveryStatus, DnsRecordType, DnsRecordVerificationStatus, DomainDnsStatus,
+    DomainStatus, InboundEventType, IpStatus, MailAccountStatus, MailLogStatus,
+    ManagedDomainStatus, SettingCategory, StreamType, SuppressionReason, TenantStatus, TrashFilter,
+    UserStatus,
 };
 
 pub(crate) fn trash_sql(filter: TrashFilter) -> &'static str {
@@ -63,12 +64,13 @@ pub(crate) fn setting_category_from_db(s: &str) -> Result<SettingCategory, AppEr
         .ok_or_else(|| AppError::Internal(format!("Unknown setting category '{}'.", s)))
 }
 
-pub(crate) fn ssl_status_to_db(v: SslStatus) -> &'static str {
+pub(crate) fn domain_dns_status_to_db(v: DomainDnsStatus) -> &'static str {
     v.as_str()
 }
 
-pub(crate) fn ssl_status_from_db(s: &str) -> Result<SslStatus, AppError> {
-    SslStatus::parse(s).ok_or_else(|| AppError::Internal(format!("Unknown SSL status '{}'.", s)))
+pub(crate) fn domain_dns_status_from_db(s: &str) -> Result<DomainDnsStatus, AppError> {
+    DomainDnsStatus::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown domain DNS status '{}'.", s)))
 }
 
 pub(crate) fn managed_domain_status_to_db(v: ManagedDomainStatus) -> &'static str {
@@ -87,6 +89,17 @@ pub(crate) fn dns_record_type_to_db(v: DnsRecordType) -> &'static str {
 pub(crate) fn dns_record_type_from_db(s: &str) -> Result<DnsRecordType, AppError> {
     DnsRecordType::parse(s)
         .ok_or_else(|| AppError::Internal(format!("Unknown DNS record type '{}'.", s)))
+}
+
+pub(crate) fn dns_verification_status_to_db(v: DnsRecordVerificationStatus) -> &'static str {
+    v.as_str()
+}
+
+pub(crate) fn dns_verification_status_from_db(
+    s: &str,
+) -> Result<DnsRecordVerificationStatus, AppError> {
+    DnsRecordVerificationStatus::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown DNS verification status '{}'.", s)))
 }
 
 pub(crate) fn stream_type_to_db(v: &StreamType) -> &'static str {
@@ -199,6 +212,24 @@ pub(crate) fn inbound_event_type_from_db(s: &str) -> Result<InboundEventType, Ap
         "inbound_reply" => Ok(InboundEventType::InboundReply),
         _ => Err(AppError::Internal(format!("Unknown inbound event type '{}'.", s))),
     }
+}
+
+pub(crate) fn mail_account_status_to_db(s: &MailAccountStatus) -> &'static str {
+    s.as_str()
+}
+
+pub(crate) fn mail_account_status_from_db(s: &str) -> Result<MailAccountStatus, AppError> {
+    MailAccountStatus::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown mail account status '{}'.", s)))
+}
+
+pub(crate) fn mail_log_status_to_db(s: &MailLogStatus) -> &'static str {
+    s.as_str()
+}
+
+pub(crate) fn mail_log_status_from_db(s: &str) -> Result<MailLogStatus, AppError> {
+    MailLogStatus::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown mail log status '{}'.", s)))
 }
 
 #[cfg(test)]

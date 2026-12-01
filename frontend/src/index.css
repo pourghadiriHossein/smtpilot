@@ -95,3 +95,19 @@ html[lang="fa"] body {
 .animate-cursor-blink {
   animation: blinkCursor 0.9s infinite;
 }
+
+@keyframes ajaxIndeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(35%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.animate-ajax-bar {
+  animation: ajaxIndeterminate 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}

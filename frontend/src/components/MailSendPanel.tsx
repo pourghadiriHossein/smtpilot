@@ -1,0 +1,456 @@
+import { useEffect, useMemo, useState } from "react";
+import { Filter, Info, Mail, Send, ShieldCheck } from "lucide-react";
+import { createTranslator, type Lang } from "../i18n";
+import { api } from "../services/api";
+import type { MailAccount, MailLog, PaginationMeta } from "../types/api";
+import {
+  TableActiveFiltersBar,
+  TableFilterBar,
+  TablePaginationBar,
+  type ActiveFilter,
+  type FilterFieldOption
+} from "./DataTableControls";
+import {
+  ButtonSpinner,
+  ListSkeletonRows,
+  MobileDataCard,
+  MobileDataRow,
+  TableSkeletonRows
+} from "./UiFeedback";
+
+interface MailSendPanelProps {
+  lang: Lang;
+  scope?: "admin" | "user";
+  onNotice: (type: "ok" | "err", text: string) => void;
+}
+
+export function MailSendPanel({
+  lang,
+  scope = "admin",
+  onNotice
+}: MailSendPanelProps) {
+  const isFa = lang === "fa";
+  const tr = createTranslator(lang);
+
+  const [accounts, setAccounts] = useState<MailAccount[]>([]);
+  const [mailAccountId, setMailAccountId] = useState("");
+  const [toEmail, setToEmail] = useState("");
+  const [subject, setSubject] = useState("");
+  const [htmlBody, setHtmlBody] = useState("<p>Hello from SMTPilot</p>");
+  const [textBody, setTextBody] = useState("");
+  const [sending, setSending] = useState(false);
+  const [lastRaw, setLastRaw] = useState<string | null>(null);
+
+  const [logs, setLogs] = useState<MailLog[]>([]);
+  const [meta, setMeta] = useState<PaginationMeta | null>(null);
+  const [page, setPage] = useState(1);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filters, setFilters] = useState<ActiveFilter[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => a.status === "active"),
+    [accounts]
+  );
+
+  const filterFields: FilterFieldOption[] = useMemo(
+    () => [
+      { key: "fromEmail", label: tr("from") },
+      { key: "toEmail", label: tr("to") },
+      { key: "status", label: tr("status") }
+    ],
+    [lang]
+  );
+
+  const toFilterMap = (list: ActiveFilter[]): Record<string, string> => {
+    const map: Record<string, string> = {};
+    for (const item of list) {
+      map[item.field] = item.value;
+    }
+    return map;
+  };
+
+  const loadAccounts = async () => {
+    try {
+      const fetcher = scope === "user" ? api.listMyMailAccounts : api.listMailAccounts;
+      const res = await fetcher({ page: 1, perPage: 100 });
+      setAccounts(res.mailAccounts);
+      const firstActive = res.mailAccounts.find((a) => a.status === "active");
+      if (firstActive && !mailAccountId) {
+        setMailAccountId(firstActive.id);
+      }
+    } catch (err) {
+      onNotice("err", (err as Error).message);
+    }
+  };
+
+  const loadLogs = async (targetPage = page, activeFilters = filters) => {
+    setLoading(true);
+    try {
+      const fetcher = scope === "user" ? api.listMyMailLogs : api.listMailLogs;
+      const res = await fetcher({
+        page: targetPage,
+        perPage: 10,
+        filters: toFilterMap(activeFilters)
+      });
+      setLogs(res.mailLogs);
+      setMeta(res.meta);
+    } catch (err) {
+      onNotice("err", (err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAccounts();
+  }, [scope]);
+
+  useEffect(() => {
+    loadLogs(page, filters);
+  }, [page, filters, scope]);
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetAccountId = mailAccountId || activeAccounts[0]?.id;
+    if (!targetAccountId) return;
+    setSending(true);
+    try {
+      const payload = {
+        mailAccountId: targetAccountId,
+        toEmail: toEmail.trim(),
+        subject: subject.trim(),
+        htmlBody: htmlBody.trim() || undefined,
+        textBody: textBody.trim() || undefined
+      };
+      const res =
+        scope === "user"
+          ? await api.sendMyMail(payload)
+          : await api.sendMail(payload);
+      setLastRaw(res.rawRfc822);
+      setPage(1);
+      onNotice(
+        "ok",
+        tr("emailDispatched", {
+          to: res.mailLog.toEmail,
+          status: res.mailLog.status
+        })
+      );
+      await loadLogs(1, filters);
+    } catch (err) {
+      onNotice("err", (err as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const inputCls =
+    "bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500";
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold flex items-center gap-2">
+          <Send className="w-6 h-6 text-emerald-500" />
+          {tr("sendEmailTitle")}
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+          {tr("sendEmailSubtitle")}
+        </p>
+      </div>
+
+      {/* Compose Form */}
+      {activeAccounts.length === 0 ? (
+        <div className="bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-4 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
+          <Info className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{tr("noActiveMailboxForSend")}</span>
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSend}
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {tr("fromMailbox")}
+              </label>
+              <select
+                value={mailAccountId || activeAccounts[0]?.id || ""}
+                onChange={(e) => setMailAccountId(e.target.value)}
+                className={`${inputCls} w-full font-mono`}
+                dir="ltr"
+              >
+                {activeAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.email}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {tr("toEmail")}
+              </label>
+              <input
+                type="email"
+                required
+                value={toEmail}
+                onChange={(e) => setToEmail(e.target.value)}
+                placeholder="recipient@example.com"
+                className={`${inputCls} w-full font-mono`}
+                dir="ltr"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              {tr("subjectLabel")}
+            </label>
+            <input
+              required
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              placeholder={tr("subjectPlaceholder")}
+              className={`${inputCls} w-full`}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                HTML Body
+              </label>
+              <textarea
+                rows={4}
+                value={htmlBody}
+                onChange={(e) => setHtmlBody(e.target.value)}
+                className={`${inputCls} w-full font-mono text-xs`}
+                dir="ltr"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                Plain Text Body ({tr("optional")})
+              </label>
+              <textarea
+                rows={4}
+                value={textBody}
+                onChange={(e) => setTextBody(e.target.value)}
+                className={`${inputCls} w-full font-mono text-xs`}
+                dir="ltr"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={sending}
+              className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {sending ? <ButtonSpinner className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+              {sending ? tr("sending") : tr("sendEmail")}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {lastRaw && (
+        <div className="bg-white dark:bg-slate-900 border border-emerald-500/30 rounded-2xl p-4 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+            <ShieldCheck className="w-4 h-4" />
+            {tr("signedRfc822Output")}
+          </div>
+          <pre
+            dir="ltr"
+            className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono overflow-x-auto max-h-56"
+          >
+            {lastRaw}
+          </pre>
+        </div>
+      )}
+
+      {/* Active Filters */}
+      <TableActiveFiltersBar
+        filters={filters}
+        isFa={isFa}
+        lang={lang}
+        onRemove={(fieldKey) => {
+          setPage(1);
+          setFilters((prev) => prev.filter((f) => f.field !== fieldKey));
+        }}
+        onClearAll={() => {
+          setPage(1);
+          setFilters([]);
+        }}
+      />
+
+      {/* Mail Logs Table */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+          <h3 className="font-semibold text-sm flex items-center gap-2">
+            <Mail className="w-4 h-4 text-emerald-500" />
+            {tr("outboundMailLogs")}
+          </h3>
+          <button
+            type="button"
+            onClick={() => setFilterOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+              filterOpen
+                ? "bg-emerald-600 text-white border-emerald-600"
+                : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-emerald-500/40"
+            }`}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            {tr("filter")}
+          </button>
+        </div>
+
+        <TableFilterBar
+          open={filterOpen}
+          fields={filterFields}
+          isFa={isFa}
+          lang={lang}
+          loading={loading}
+          onApply={(field, value) => {
+            setPage(1);
+            setFilters((prev) => [
+              ...prev.filter((f) => f.field !== field.key),
+              { field: field.key, label: field.label, value }
+            ]);
+          }}
+        />
+
+        <div className="p-3.5 sm:p-5">
+          {/* Mobile Card View */}
+          <div className="md:hidden space-y-3">
+            {loading ? (
+              <ListSkeletonRows rows={4} />
+            ) : logs.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                {tr("noMailLogsYet")}
+              </div>
+            ) : (
+              logs.map((log) => (
+                <MobileDataCard key={log.id}>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-xs font-semibold break-words min-w-0">
+                      {log.subject}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-mono shrink-0 ${
+                        log.status === "delivered"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : log.status === "failed"
+                          ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                          : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                      }`}
+                    >
+                      {log.status}
+                    </span>
+                  </div>
+
+                  <MobileDataRow label={tr("from")}>
+                    <span className="font-mono" dir="ltr">
+                      {log.fromEmail}
+                    </span>
+                  </MobileDataRow>
+
+                  <MobileDataRow label={tr("to")}>
+                    <span className="font-mono" dir="ltr">
+                      {log.toEmail}
+                    </span>
+                  </MobileDataRow>
+
+                  <MobileDataRow label="DKIM">
+                    <span className="font-mono">{log.dkimSigned ? "✓" : "—"}</span>
+                  </MobileDataRow>
+
+                  {log.smtpResponse && (
+                    <MobileDataRow label={tr("smtpResponse")} stack>
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        {log.smtpResponse}
+                      </span>
+                    </MobileDataRow>
+                  )}
+                </MobileDataCard>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-sm text-start">
+            <thead className="text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+              <tr>
+                <th className="py-2.5 text-start">{tr("from")}</th>
+                <th className="py-2.5 text-start">{tr("to")}</th>
+                <th className="py-2.5 text-start">{tr("subject")}</th>
+                <th className="py-2.5 text-start">DKIM</th>
+                <th className="py-2.5 text-start">{tr("status")}</th>
+                <th className="py-2.5 text-start">{tr("smtpResponse")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {loading ? (
+                <TableSkeletonRows rows={5} cols={6} />
+              ) : logs.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="py-8 text-center text-xs text-slate-500 dark:text-slate-400"
+                  >
+                    {tr("noMailLogsYet")}
+                  </td>
+                </tr>
+              ) : (
+                logs.map((log) => (
+                  <tr key={log.id}>
+                    <td className="py-3 font-mono text-xs" dir="ltr">
+                      {log.fromEmail}
+                    </td>
+                    <td className="py-3 font-mono text-xs" dir="ltr">
+                      {log.toEmail}
+                    </td>
+                    <td className="py-3 text-xs">{log.subject}</td>
+                    <td className="py-3 text-xs font-mono">
+                      {log.dkimSigned ? "✓" : "—"}
+                    </td>
+                    <td className="py-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-mono ${
+                          log.status === "delivered"
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : log.status === "failed"
+                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                            : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                        }`}
+                      >
+                        {log.status}
+                      </span>
+                    </td>
+                    <td className="py-3 font-mono text-[11px] text-slate-500 dark:text-slate-400 max-w-xs truncate">
+                      {log.smtpResponse ?? "—"}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+          </div>
+
+          <TablePaginationBar
+            meta={meta}
+            isFa={isFa}
+            lang={lang}
+            loading={loading}
+            onPageChange={(p) => setPage(p)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

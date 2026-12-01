@@ -1,14 +1,12 @@
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use smtpilot_application::{
-    CreateSettingDto, IssueSslDto, PanelDomainActionDto, UpdateSettingDto,
-};
-use smtpilot_domain::{AppError, AuthenticatedSubject, PlatformService, SettingCategory};
+use smtpilot_application::{CreateSettingDto, UpdateSettingDto};
+use smtpilot_domain::{AppError, PlatformService, SettingCategory};
 
 use crate::registry::{EndpointRegistry, PlatformHttpMethod, RegistryEndpoint};
 use crate::response::{
@@ -79,63 +77,6 @@ pub async fn delete_setting(
     Ok(no_content_response())
 }
 
-pub async fn verify_panel_dns(
-    State(state): State<AppState>,
-    Json(dto): Json<PanelDomainActionDto>,
-) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
-    let report = state.settings.verify_panel_domain(&dto).await?;
-    Ok(ok_response(
-        "Panel domain DNS checked.",
-        json!({ "report": report }),
-    ))
-}
-
-pub async fn switch_to_domain(
-    State(state): State<AppState>,
-    subject: Option<Extension<AuthenticatedSubject>>,
-    Json(dto): Json<PanelDomainActionDto>,
-) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
-    let owner_id = subject
-        .and_then(|Extension(s)| Uuid::parse_str(&s.subject_id).ok())
-        .unwrap_or_else(Uuid::new_v4);
-    let result = state.settings.switch_to_domain(owner_id, &dto).await?;
-    Ok(ok_response(
-        "Panel access switched to domain mode.",
-        json!(result),
-    ))
-}
-
-pub async fn certbot_status(
-    State(state): State<AppState>,
-) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
-    let status = state.settings.certbot_status().await;
-    Ok(ok_response(
-        "Certbot status retrieved.",
-        json!({ "certbot": status }),
-    ))
-}
-
-pub async fn install_certbot(
-    State(state): State<AppState>,
-) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
-    let result = state.settings.install_certbot().await?;
-    Ok(ok_response(
-        "Certbot installation completed.",
-        json!({ "certbot": result }),
-    ))
-}
-
-pub async fn issue_ssl(
-    State(state): State<AppState>,
-    Json(dto): Json<IssueSslDto>,
-) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
-    let result = state.settings.issue_ssl_certificate(&dto).await?;
-    Ok(ok_response(
-        "SSL certificate issued successfully.",
-        json!({ "ssl": result }),
-    ))
-}
-
 pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
     use PlatformHttpMethod::{Delete, Get, Patch, Post};
     use PlatformService::Ags;
@@ -148,61 +89,6 @@ pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
         .register(
             RegistryEndpoint::new(Post, Ags, "/api/v1/settings", &["settings.create"], true, true),
             store_setting,
-        )
-        .register(
-            RegistryEndpoint::new(
-                Post,
-                Ags,
-                "/api/v1/settings/dns/verify",
-                &["settings.verifyDns"],
-                true,
-                true,
-            ),
-            verify_panel_dns,
-        )
-        .register(
-            RegistryEndpoint::new(
-                Post,
-                Ags,
-                "/api/v1/settings/dns/switch-to-domain",
-                &["settings.switchToDomain"],
-                true,
-                true,
-            ),
-            switch_to_domain,
-        )
-        .register(
-            RegistryEndpoint::new(
-                Get,
-                Ags,
-                "/api/v1/settings/ssl/certbot-status",
-                &["settings.sslStatus"],
-                true,
-                true,
-            ),
-            certbot_status,
-        )
-        .register(
-            RegistryEndpoint::new(
-                Post,
-                Ags,
-                "/api/v1/settings/ssl/install-certbot",
-                &["settings.sslInstall"],
-                true,
-                true,
-            ),
-            install_certbot,
-        )
-        .register(
-            RegistryEndpoint::new(
-                Post,
-                Ags,
-                "/api/v1/settings/ssl/issue",
-                &["settings.sslIssue"],
-                true,
-                true,
-            ),
-            issue_ssl,
         )
         .register(
             RegistryEndpoint::new(

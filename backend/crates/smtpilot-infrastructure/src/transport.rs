@@ -31,6 +31,14 @@ impl DryRunOrSmtpTransport {
 #[async_trait]
 impl MailTransport for DryRunOrSmtpTransport {
     async fn send(&self, payload: DispatchPayload) -> Result<DispatchResult, AppError> {
+        tracing::info!(
+            from = %payload.from_email,
+            to = %payload.to_email,
+            source_ip = %payload.source_ip,
+            ehlo = %payload.ehlo_hostname,
+            bytes = payload.signed_rfc822.len(),
+            "SMTPilot mail dispatch"
+        );
         match self.mode {
             TransportMode::DryRun => Ok(DispatchResult {
                 delivered: true,

@@ -23,3 +23,37 @@
   - پیاده‌سازی `Hs256TokenService` و `JwtTokenAuthenticator` در `smtpilot-infrastructure/src/jwt.rs` و `UserRepository` در `PgStore` و `InMemoryStore`.
   - پیاده‌سازی `AuthService` در `smtpilot-application/src/auth_service.rs` و ثبت اندپوینت‌های `POST /api/v1/auth/forgot-password` و `GET /api/v1/auth/me`.
   - پیاده‌سازی فرانت‌اند در `LandingPage.tsx`، `NetworkCanvas.tsx`، `AuthPage.tsx`، `UserDashboard.tsx`، `AdminDashboard.tsx`، `useTheme.ts` و `App.tsx`.
+
+---
+
+## 📅 2026-11-30 — سخت‌سازی محدودیت‌های `users` و `codes`
+- **درخواست:** اعمال بهبودهای ارزیابی دیتابیس روی سرویس `ags` (`users`, `codes`, `endpoints`).
+- **تغییرات:**
+  - افزودن قیدهای `chk_users_identity_present`، `chk_users_email_lower`، `chk_users_username_lower` و نرمال‌سازی حروف کوچک در `AuthService`، `PgStore` و `InMemoryStore`.
+  - تغییر ایندکس یکتای `uq_users_phone_active` به `(COALESCE(country_code, ''), phone)`.
+  - افزودن ستون `purpose` (`CodePurpose`) و ایندکس `idx_codes_lookup` به `codes` و حذف سریالایز `value` در `Code`.
+
+---
+
+## 📅 2026-11-30 — پنل مدیریت AGS (کاربران، نقش‌ها و دسترسی‌دهی)
+- **درخواست:** افزودن منوی بازشونده AGS در پنل مدیریت با زیرمنوهای مدیریت کاربران، نقش‌ها و دسترسی‌دهی.
+- **تغییرات:**
+  - افزودن اندپوینت‌های `GET|POST /api/v1/users`، `GET|PATCH|DELETE /api/v1/users/{id}`، `PUT /api/v1/users/{id}/access`، `GET|POST /api/v1/roles`، `GET|PATCH|DELETE /api/v1/roles/{id}`، `PUT /api/v1/roles/{id}/permissions` و `GET /api/v1/permissions` زیر سرویس `ags`.
+  - ایجاد سرویس‌های `UserManagementService` و `RoleManagementService` در `smtpilot-application/src/ags_access_service.rs` و پیاده‌سازی `RoleRepository` و `PermissionRepository` در `PgStore` و `InMemoryStore`.
+  - افزودن منوی بازشونده **AGS** در `AdminDashboard.tsx` با ۳ زیرمنوی **کاربران**، **نقش‌ها** و **دسترسی‌ها و مجوزها** و پیاده‌سازی `AgsPanel.tsx`.
+
+---
+
+## 📅 2026-11-30 — استاندارد صفحه‌بندی ۱۰تایی، فیلتر LIKE و پنل‌های بازشونده AGS
+- **تغییرات:**
+  - افزودن فیلتر `LIKE` در `UserManagementService::list` (`username`, `email`, `phone`) و `RoleManagementService::list_roles` (`key`, `title`) از طریق `filter[...]` در کنترلرهای `users.rs` و `roles.rs`.
+  - ایجاد کامپوننت‌های مشترک `DataTableControls.tsx` شامل `TableActiveFiltersBar` (باکس تمام‌عرض بالای جدول با تگ‌های `×`)، `TableFilterBar` (نوار فیلتر زیر هدر جدول با انتخاب ستون و مقدار) و `TablePaginationBar` (صفحه‌بندی ۱۰تایی).
+  - جداسازی ستون‌های `username`، `email` و `phone` در جدول کاربران، نمایش دو ستون `title` و `key` در جدول نقش‌ها، حذف ستون تعداد دسترسی‌ها و باز/بسته‌شدن انتخابی پنل‌های تنظیم دسترسی.
+
+---
+
+## 📅 2026-11-30 — منوی تنظیمات و پروفایل کاربر در پنل کاربری (Self-Service)
+- **درخواست:** افزودن منوی بازشونده تنظیمات در پنل کاربری با زیرمنوی پروفایل برای ویرایش اطلاعات شخصی و تغییر رمز عبور بدون نیاز به مجوز ACL (فقط با توکن معتبر).
+- **تغییرات:**
+  - افزودن اندپوینت‌های `PATCH /api/v1/auth/me` و `POST /api/v1/auth/change-password` با `need_authentication = true` و `need_authorization = false` در `controllers/auth.rs` و پیاده‌سازی `update_profile` و `change_own_password` در `AuthService`.
+  - افزودن منوی بازشونده **تنظیمات -> پروفایل** در `UserDashboard.tsx` با فرم ویرایش پروفایل (`PatchField<T>` جزئی) و فرم تغییر رمز عبور.

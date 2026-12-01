@@ -9,8 +9,10 @@ use smtpilot_domain::{
     AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, ApiKey, ApiKeyRepository,
     AppError, DomainDnsRecord, EmailMessage, EmailMessageRepository, EndpointRecord,
     EndpointRegistryRepository, EndpointSyncItem, EndpointWithPermissions, InboundEvent,
-    InboundEventRepository, IpPool, IpPoolRepository, ManagedDomain, ManagedDomainRepository,
-    PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingDomain,
+    InboundEventRepository, IpPool, IpPoolRepository, MailAccount, MailAccountRepository, MailLog,
+    MailLogRepository, MailLogStatus, ManagedDomain, ManagedDomainRepository,
+    PermissionRecord, PermissionRepository, PermissionSyncItem, Role, RoleRepository, RoleSyncItem,
+    SendingDomain,
     SendingDomainRepository, SendingIp, SendingIpRepository, Setting, SettingCategory,
     SettingRepository, SettingSeedItem, Suppression, SuppressionRepository, Tenant,
     TenantRepository, TrashFilter, User, UserRepository, UserStatus, WebhookEndpoint,
@@ -41,6 +43,8 @@ struct StoreData {
     settings: HashMap<Uuid, Setting>,
     managed_domains: HashMap<Uuid, ManagedDomain>,
     domain_dns_records: HashMap<Uuid, DomainDnsRecord>,
+    mail_accounts: HashMap<Uuid, MailAccount>,
+    mail_logs: HashMap<Uuid, MailLog>,
 }
 
 #[derive(Clone)]
@@ -623,7 +627,7 @@ impl AgsBootstrapRepository for InMemoryStore {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_string);
+            .map(str::to_lowercase);
         let email = input
             .email
             .as_deref()
@@ -703,6 +707,22 @@ impl AgsBootstrapRepository for InMemoryStore {
 
 #[async_trait]
 impl UserRepository for InMemoryStore {
+    async fn list_users(&self, trash: TrashFilter) -> Result<Vec<User>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<User> = guard
+            .users
+            .values()
+            .filter(|u| match trash {
+                TrashFilter::ActiveOnly => u.deleted_at.is_none(),
+                TrashFilter::TrashOnly => u.deleted_at.is_some(),
+                TrashFilter::All => true,
+            })
+            .cloned()
+            .collect();
+        items.sort_by_key(|u| std::cmp::Reverse(u.created_at));
+        Ok(items)
+    }
+
     async fn find_active_by_identifier(&self, identifier: &str) -> Result<Option<User>, AppError> {
         let trimmed = identifier.trim();
         if trimmed.is_empty() {
@@ -734,7 +754,17 @@ impl UserRepository for InMemoryStore {
             .cloned())
     }
 
-    async fn create_user_with_role(&self, user: User, role_key: &str) -> Result<User, AppError> {
+    async fn save_user(&self, mut user: User) -> Result<User, AppError> {
+        user.username = user.username.map(|u| u.trim().to_lowercase());
+        user.email = user.email.map(|e| e.trim().to_lowercase());
+        let mut guard = self.inner.write().await;
+        guard.users.insert(user.id, user.clone());
+        Ok(user)
+    }
+
+    async fn create_user_with_role(&self, mut user: User, role_key: &str) -> Result<User, AppError> {
+        user.username = user.username.map(|u| u.trim().to_lowercase());
+        user.email = user.email.map(|e| e.trim().to_lowercase());
         let mut guard = self.inner.write().await;
         guard.users.insert(user.id, user.clone());
 
@@ -808,6 +838,175 @@ impl UserRepository for InMemoryStore {
         permissions.dedup();
 
         Ok((roles, permissions))
+    }
+
+    async fn get_user_direct_permissions(&self, user_id: Uuid) -> Result<Vec<String>, AppError> {
+        let guard = self.inner.read().await;
+        let perm_id_to_key: HashMap<Uuid, String> = guard
+            .permissions
+            .values()
+            .filter(|p| p.deleted_at.is_none())
+            .map(|p| (p.id, p.key.clone()))
+            .collect();
+        let mut keys: Vec<String> = guard
+            .permission_user
+            .get(&user_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|pid| perm_id_to_key.get(pid).cloned())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        Ok(keys)
+    }
+
+    async fn sync_user_roles(
+        &self,
+        user_id: Uuid,
+        role_keys: &[String],
+    ) -> Result<Vec<String>, AppError> {
+        let mut guard = self.inner.write().await;
+        let mut role_ids = Vec::new();
+        let mut assigned_keys = Vec::new();
+        for role in guard.roles.values().filter(|r| r.deleted_at.is_none()) {
+            if role_keys.iter().any(|k| k == &role.key) {
+                role_ids.push(role.id);
+                assigned_keys.push(role.key.clone());
+            }
+        }
+        guard.role_user.insert(user_id, role_ids);
+        assigned_keys.sort();
+        assigned_keys.dedup();
+        Ok(assigned_keys)
+    }
+
+    async fn sync_user_permissions(
+        &self,
+        user_id: Uuid,
+        permission_keys: &[String],
+    ) -> Result<Vec<String>, AppError> {
+        let mut guard = self.inner.write().await;
+        let mut perm_ids = Vec::new();
+        let mut assigned_keys = Vec::new();
+        for perm in guard.permissions.values().filter(|p| p.deleted_at.is_none()) {
+            if permission_keys.iter().any(|k| k == &perm.key) {
+                perm_ids.push(perm.id);
+                assigned_keys.push(perm.key.clone());
+            }
+        }
+        guard.permission_user.insert(user_id, perm_ids);
+        assigned_keys.sort();
+        assigned_keys.dedup();
+        Ok(assigned_keys)
+    }
+}
+
+#[async_trait]
+impl RoleRepository for InMemoryStore {
+    async fn list_roles(&self, trash: TrashFilter) -> Result<Vec<Role>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<Role> = guard
+            .roles
+            .values()
+            .filter(|r| match trash {
+                TrashFilter::ActiveOnly => r.deleted_at.is_none(),
+                TrashFilter::TrashOnly => r.deleted_at.is_some(),
+                TrashFilter::All => true,
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| a.key.cmp(&b.key));
+        Ok(items)
+    }
+
+    async fn find_role_by_id(&self, id: Uuid) -> Result<Option<Role>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .roles
+            .values()
+            .find(|r| r.id == id && r.deleted_at.is_none())
+            .cloned())
+    }
+
+    async fn find_active_role_by_key(&self, key: &str) -> Result<Option<Role>, AppError> {
+        let trimmed = key.trim();
+        let guard = self.inner.read().await;
+        Ok(guard
+            .roles
+            .values()
+            .find(|r| r.deleted_at.is_none() && r.key == trimmed)
+            .cloned())
+    }
+
+    async fn save_role(&self, mut role: Role) -> Result<Role, AppError> {
+        role.key = role.key.trim().to_string();
+        role.title = role.title.trim().to_string();
+        let mut guard = self.inner.write().await;
+        guard.roles.retain(|_, existing| existing.id != role.id);
+        guard.roles.insert(role.key.clone(), role.clone());
+        Ok(role)
+    }
+
+    async fn get_role_permissions(&self, role_id: Uuid) -> Result<Vec<String>, AppError> {
+        let guard = self.inner.read().await;
+        let perm_id_to_key: HashMap<Uuid, String> = guard
+            .permissions
+            .values()
+            .filter(|p| p.deleted_at.is_none())
+            .map(|p| (p.id, p.key.clone()))
+            .collect();
+        let mut keys: Vec<String> = guard
+            .permission_role
+            .get(&role_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|pid| perm_id_to_key.get(pid).cloned())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        Ok(keys)
+    }
+
+    async fn sync_role_permissions(
+        &self,
+        role_id: Uuid,
+        permission_keys: &[String],
+    ) -> Result<Vec<String>, AppError> {
+        let mut guard = self.inner.write().await;
+        let mut perm_ids = Vec::new();
+        let mut assigned_keys = Vec::new();
+        for perm in guard.permissions.values().filter(|p| p.deleted_at.is_none()) {
+            if permission_keys.iter().any(|k| k == &perm.key) {
+                perm_ids.push(perm.id);
+                assigned_keys.push(perm.key.clone());
+            }
+        }
+        guard.permission_role.insert(role_id, perm_ids);
+        assigned_keys.sort();
+        assigned_keys.dedup();
+        Ok(assigned_keys)
+    }
+}
+
+#[async_trait]
+impl PermissionRepository for InMemoryStore {
+    async fn list_permissions(
+        &self,
+        trash: TrashFilter,
+    ) -> Result<Vec<PermissionRecord>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<PermissionRecord> = guard
+            .permissions
+            .values()
+            .filter(|p| match trash {
+                TrashFilter::ActiveOnly => p.deleted_at.is_none(),
+                TrashFilter::TrashOnly => p.deleted_at.is_some(),
+                TrashFilter::All => true,
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| a.key.cmp(&b.key));
+        Ok(items)
     }
 }
 
@@ -891,6 +1090,7 @@ impl SettingRepository for InMemoryStore {
                     title: item.title.clone(),
                     key: item.key.clone(),
                     value: item.value.clone(),
+                    is_secret: item.is_secret,
                     meta,
                     created_at: now,
                     updated_at: now,
@@ -949,7 +1149,8 @@ impl ManagedDomainRepository for InMemoryStore {
             .cloned())
     }
 
-    async fn save_domain(&self, domain: ManagedDomain) -> Result<ManagedDomain, AppError> {
+    async fn save_domain(&self, mut domain: ManagedDomain) -> Result<ManagedDomain, AppError> {
+        domain.domain = domain.domain.trim().to_lowercase();
         let mut guard = self.inner.write().await;
         guard.managed_domains.insert(domain.id, domain.clone());
         Ok(domain)
@@ -989,5 +1190,131 @@ impl ManagedDomainRepository for InMemoryStore {
             guard.domain_dns_records.insert(rec.id, rec.clone());
         }
         Ok(records)
+    }
+}
+
+#[async_trait]
+impl MailAccountRepository for InMemoryStore {
+    async fn list(
+        &self,
+        user_id: Option<Uuid>,
+        domain_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<MailAccount>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<MailAccount> = guard
+            .mail_accounts
+            .values()
+            .filter(|a| user_id.map_or(true, |uid| a.user_id == uid))
+            .filter(|a| domain_id.map_or(true, |did| a.domain_id == did))
+            .filter(|a| match trash {
+                TrashFilter::ActiveOnly => a.deleted_at.is_none(),
+                TrashFilter::TrashOnly => a.deleted_at.is_some(),
+                TrashFilter::All => true,
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<MailAccount>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .mail_accounts
+            .get(&id)
+            .filter(|a| a.deleted_at.is_none())
+            .cloned())
+    }
+
+    async fn find_active_by_email(&self, email: &str) -> Result<Option<MailAccount>, AppError> {
+        let needle = email.trim().to_lowercase();
+        let guard = self.inner.read().await;
+        Ok(guard
+            .mail_accounts
+            .values()
+            .find(|a| a.deleted_at.is_none() && a.email == needle)
+            .cloned())
+    }
+
+    async fn save(&self, mut account: MailAccount) -> Result<MailAccount, AppError> {
+        account.local_part = account.local_part.trim().to_lowercase();
+        account.email = account.email.trim().to_lowercase();
+        let mut guard = self.inner.write().await;
+        guard.mail_accounts.insert(account.id, account.clone());
+        Ok(account)
+    }
+
+    async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError> {
+        let mut guard = self.inner.write().await;
+        if let Some(acc) = guard.mail_accounts.get_mut(&id) {
+            if acc.deleted_at.is_none() {
+                let now = Utc::now();
+                acc.deleted_at = Some(now);
+                acc.updated_at = now;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl MailLogRepository for InMemoryStore {
+    async fn list(
+        &self,
+        user_id: Option<Uuid>,
+        mail_account_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<MailLog>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<MailLog> = guard
+            .mail_logs
+            .values()
+            .filter(|l| user_id.map_or(true, |uid| l.user_id == uid))
+            .filter(|l| mail_account_id.map_or(true, |aid| l.mail_account_id == aid))
+            .filter(|l| match trash {
+                TrashFilter::ActiveOnly => l.deleted_at.is_none(),
+                TrashFilter::TrashOnly => l.deleted_at.is_some(),
+                TrashFilter::All => true,
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<MailLog>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .mail_logs
+            .get(&id)
+            .filter(|l| l.deleted_at.is_none())
+            .cloned())
+    }
+
+    async fn count_sent_today(&self, mail_account_id: Uuid) -> Result<i64, AppError> {
+        let today = Utc::now().date_naive();
+        let guard = self.inner.read().await;
+        let count = guard
+            .mail_logs
+            .values()
+            .filter(|l| {
+                l.deleted_at.is_none()
+                    && l.mail_account_id == mail_account_id
+                    && l.created_at.date_naive() == today
+                    && matches!(
+                        l.status,
+                        MailLogStatus::Queued | MailLogStatus::DryRun | MailLogStatus::Delivered
+                    )
+            })
+            .count();
+        Ok(count as i64)
+    }
+
+    async fn save(&self, log: MailLog) -> Result<MailLog, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.mail_logs.insert(log.id, log.clone());
+        Ok(log)
     }
 }

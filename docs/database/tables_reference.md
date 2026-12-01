@@ -358,3 +358,49 @@
 | `created_at` | زمان ایجاد |
 | `updated_at` | زمان آخرین ویرایش |
 | `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `mail_accounts` (سرویس `mail`)
+**هدف:** نگهداری اکانت‌های ایمیل (صندوق‌های ارسال و دریافت برای `SMTP`، `IMAP` و `POP3`) روی دامنه‌های تاییدشده جدول `domains`.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `domain_id` | کلید خارجی به `domains(id)` |
+| `user_id` | کلید خارجی به `users(id)` (مالک اکانت) |
+| `local_part` | بخش محلی ایمیل با حروف کوچک (مثلاً `info`) |
+| `email` | آدرس کامل ایمیل با حروف کوچک (مثلاً `info@example.com`)، یکتا برای رکوردهای فعال |
+| `display_name` | نام نمایشی فرستنده (اختیاری) |
+| `password_hash` | هش Argon2 رمز عبور برای احراز هویت `SMTP`/`IMAP`/`POP3` (در JSON برگردانده نمی‌شود) |
+| `quota_mb` | سهمیه فضای صندوق بر حسب مگابایت (`> 0`، پیش‌فرض `1024`) |
+| `daily_send_limit` | سقف ارسال روزانه (`> 0`، پیش‌فرض `500`) |
+| `status` | وضعیت اکانت (`active`, `suspended`) |
+| `last_login_at` | زمان آخرین ورود (اختیاری) |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `mail_logs` (سرویس `mail`)
+**هدف:** ثبت لاگ و وضعیت ایمیل‌های ارسالی از طریق اکانت‌های ایمیل (`mail_accounts`) به صورت HTTP API یا SMTP.
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `mail_account_id` | کلید خارجی به `mail_accounts(id)` |
+| `domain_id` | کلید خارجی به `domains(id)` |
+| `user_id` | کلید خارجی به `users(id)` |
+| `from_email` | آدرس فرستنده |
+| `to_email` | آدرس گیرنده |
+| `subject` | موضوع ایمیل |
+| `body_text` | متن ساده ایمیل (اختیاری) |
+| `body_html` | بدنه HTML ایمیل (اختیاری) |
+| `message_id` | شناسه استاندارد RFC `Message-ID` |
+| `dkim_signed` | آیا ایمیل با کلید DKIM دامنه امضا شده است |
+| `status` | وضعیت ارسال (`queued`, `dry_run`, `delivered`, `failed`) |
+| `smtp_response` | پاسخ متنی سرور یا لاگ درای‌ران (اختیاری) |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم (Soft Delete) |

@@ -89,6 +89,7 @@ pub trait DnsInspector: Send + Sync {
         domain: &str,
         expected_ip: Option<&str>,
     ) -> PanelDomainDnsReport;
+    async fn query_records(&self, name: &str, record_type: &str) -> Vec<String>;
 }
 
 #[derive(Debug, Clone)]

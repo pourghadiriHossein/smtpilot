@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::enums::{
-    CodeStatus, CodeType, DnsRecordType, Language, ManagedDomainStatus, PlatformService,
-    SettingCategory, SslStatus, UserStatus,
+    CodeStatus, CodeType, DnsRecordType, DnsRecordVerificationStatus, DomainDnsStatus, Language,
+    MailAccountStatus, MailLogStatus, ManagedDomainStatus, PlatformService, SettingCategory,
+    UserStatus,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -307,6 +308,24 @@ pub struct Role {
     pub deleted_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleWithPermissions {
+    #[serde(flatten)]
+    pub role: Role,
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserAdminView {
+    #[serde(flatten)]
+    pub user: User,
+    pub roles: Vec<String>,
+    pub direct_permissions: Vec<String>,
+    pub effective_permissions: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RoleSyncItem {
     pub key: String,
@@ -354,10 +373,20 @@ pub struct Setting {
     pub title: String,
     pub key: String,
     pub value: Option<String>,
+    pub is_secret: bool,
     pub meta: serde_json::Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+}
+
+impl Setting {
+    pub fn redacted(mut self) -> Self {
+        if self.is_secret && self.value.is_some() {
+            self.value = Some("********".to_string());
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -368,6 +397,8 @@ pub struct SettingSeedItem {
     pub key: String,
     pub value: Option<String>,
     #[serde(default)]
+    pub is_secret: bool,
+    #[serde(default)]
     pub meta: serde_json::Value,
 }
 
@@ -377,11 +408,18 @@ pub struct ManagedDomain {
     pub id: Uuid,
     pub user_id: Uuid,
     pub domain: String,
-    pub ssl_status: SslStatus,
-    pub privkey_path: Option<String>,
-    pub fullchain_path: Option<String>,
     pub status: ManagedDomainStatus,
     pub admin_permit: bool,
+    pub dkim_selector: Option<String>,
+    pub dkim_public_key: Option<String>,
+    #[serde(skip_serializing)]
+    pub dkim_private_key: Option<String>,
+    pub mx_verified: bool,
+    pub spf_verified: bool,
+    pub dkim_verified: bool,
+    pub dmarc_verified: bool,
+    pub dns_status: DomainDnsStatus,
+    pub last_dns_checked_at: Option<DateTime<Utc>>,
     pub meta: serde_json::Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -398,9 +436,55 @@ pub struct DomainDnsRecord {
     pub name: String,
     pub value: Option<String>,
     pub ttl: Option<i32>,
+    pub priority: Option<i32>,
+    pub purpose: Option<String>,
+    pub verification_status: DnsRecordVerificationStatus,
+    pub verified_at: Option<DateTime<Utc>>,
+    pub last_checked_at: Option<DateTime<Utc>>,
     pub is_proxied: bool,
     pub provider_record_id: Option<String>,
     pub meta: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailAccount {
+    pub id: Uuid,
+    pub domain_id: Uuid,
+    pub user_id: Uuid,
+    pub local_part: String,
+    pub email: String,
+    pub display_name: Option<String>,
+    #[serde(skip_serializing)]
+    pub password_hash: String,
+    pub quota_mb: i32,
+    pub daily_send_limit: i32,
+    pub status: MailAccountStatus,
+    pub last_login_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailLog {
+    pub id: Uuid,
+    pub mail_account_id: Uuid,
+    pub domain_id: Uuid,
+    pub user_id: Uuid,
+    pub from_email: String,
+    pub to_email: String,
+    pub subject: String,
+    pub body_text: Option<String>,
+    pub body_html: Option<String>,
+    pub message_id: String,
+    pub dkim_signed: bool,
+    pub status: MailLogStatus,
+    pub smtp_response: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,

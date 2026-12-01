@@ -5,9 +5,11 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    AppError, PasswordHasher, SettingRepository, TokenService, User, UserRepository, UserStatus,
-    UserWithAccess,
+    apply_nullable, AppError, PasswordHasher, PatchField, SettingRepository, TokenService, User,
+    UserRepository, UserStatus, UserWithAccess,
 };
+
+use crate::dtos::{ChangeOwnPasswordDto, UpdateProfileDto};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,7 +126,7 @@ impl AuthService {
             username: if is_email {
                 None
             } else {
-                Some(identifier.to_string())
+                Some(identifier.to_lowercase())
             },
             email: if is_email {
                 Some(identifier.to_lowercase())
@@ -187,5 +189,147 @@ impl AuthService {
             roles,
             permissions,
         })
+    }
+
+    pub async fn update_profile(
+        &self,
+        user_id: Uuid,
+        dto: UpdateProfileDto,
+    ) -> Result<UserWithAccess, AppError> {
+        let mut user = self
+            .users
+            .find_active_by_id(user_id)
+            .await?
+            .ok_or_else(|| AppError::Unauthorized("User account not found.".to_string()))?;
+
+        if user.status != UserStatus::Active {
+            return Err(AppError::Unauthorized(
+                "User account is inactive.".to_string(),
+            ));
+        }
+
+        let mut changed = false;
+
+        let username_patch = normalize_patch_lower(&dto.username);
+        changed |= apply_nullable(&mut user.username, &username_patch);
+
+        let prev_email = user.email.clone();
+        let email_patch = normalize_patch_lower(&dto.email);
+        if let PatchField::Value(ref em) = email_patch {
+            if !Self::is_valid_email(em) {
+                return Err(AppError::validation_single(
+                    "email",
+                    "Please provide a valid email address.",
+                ));
+            }
+        }
+        if apply_nullable(&mut user.email, &email_patch) {
+            changed = true;
+            if user.email != prev_email {
+                user.email_verify_at = None;
+            }
+        }
+
+        let cc_patch = normalize_patch_trimmed(&dto.country_code);
+        changed |= apply_nullable(&mut user.country_code, &cc_patch);
+
+        let prev_phone = user.phone.clone();
+        let phone_patch = normalize_patch_trimmed(&dto.phone);
+        if apply_nullable(&mut user.phone, &phone_patch) {
+            changed = true;
+            if user.phone != prev_phone {
+                user.phone_verify_at = None;
+            }
+        }
+
+        if user.username.is_none() && user.email.is_none() && user.phone.is_none() {
+            return Err(AppError::validation_single(
+                "username",
+                "User must retain at least one of username, email, or phone.",
+            ));
+        }
+
+        if changed {
+            user.updated_at = Utc::now();
+            user = self.users.save_user(user).await?;
+        }
+
+        let (roles, permissions) = self.users.get_user_roles_and_permissions(user.id).await?;
+        Ok(UserWithAccess {
+            user,
+            roles,
+            permissions,
+        })
+    }
+
+    pub async fn change_own_password(
+        &self,
+        user_id: Uuid,
+        dto: ChangeOwnPasswordDto,
+    ) -> Result<(), AppError> {
+        let mut user = self
+            .users
+            .find_active_by_id(user_id)
+            .await?
+            .ok_or_else(|| AppError::Unauthorized("User account not found.".to_string()))?;
+
+        if user.status != UserStatus::Active {
+            return Err(AppError::Unauthorized(
+                "User account is inactive.".to_string(),
+            ));
+        }
+
+        if dto.current_password.is_empty()
+            || !self
+                .hasher
+                .verify_password(&dto.current_password, &user.password)?
+        {
+            return Err(AppError::validation_single(
+                "currentPassword",
+                "Current password is incorrect.",
+            ));
+        }
+
+        if dto.new_password.len() < 6 {
+            return Err(AppError::validation_single(
+                "newPassword",
+                "New password must be at least 6 characters.",
+            ));
+        }
+
+        user.password = self.hasher.hash_password(&dto.new_password)?;
+        user.updated_at = Utc::now();
+        self.users.save_user(user).await?;
+        Ok(())
+    }
+}
+
+fn normalize_patch_lower(field: &PatchField<String>) -> PatchField<String> {
+    match field {
+        PatchField::Unspecified => PatchField::Unspecified,
+        PatchField::Null => PatchField::Null,
+        PatchField::Value(v) => {
+            let trimmed = v.trim().to_lowercase();
+            if trimmed.is_empty() {
+                PatchField::Null
+            } else {
+                PatchField::Value(trimmed)
+            }
+        }
+    }
+}
+
+fn normalize_patch_trimmed(field: &PatchField<String>) -> PatchField<String> {
+    match field {
+        PatchField::Unspecified => PatchField::Unspecified,
+        PatchField::Null => PatchField::Null,
+        PatchField::Value(v) => {
+            let trimmed = v.trim().to_string();
+            if trimmed.is_empty() {
+                PatchField::Null
+            } else {
+                PatchField::Value(trimmed)
+            }
+        }
     }
 }

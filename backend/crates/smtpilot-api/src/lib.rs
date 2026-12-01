@@ -60,8 +60,13 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
+async fn load_seo_metadata(state: &AppState) -> Option<smtpilot_application::SeoMetadata> {
+    let panel_domain = state.managed_domains.get_panel_domain().await.ok().flatten();
+    state.settings.get_seo_metadata(panel_domain).await.ok()
+}
+
 async fn serve_robots_txt(State(state): State<AppState>) -> Response {
-    let seo = state.settings.get_seo_metadata().await.ok();
+    let seo = load_seo_metadata(&state).await;
     let base_url = seo
         .as_ref()
         .and_then(|s| s.canonical_url.clone().or_else(|| {
@@ -84,7 +89,7 @@ async fn serve_robots_txt(State(state): State<AppState>) -> Response {
 }
 
 async fn serve_sitemap_xml(State(state): State<AppState>) -> Response {
-    let seo = state.settings.get_seo_metadata().await.ok();
+    let seo = load_seo_metadata(&state).await;
     let base_url = seo
         .as_ref()
         .and_then(|s| s.canonical_url.clone().or_else(|| {
@@ -122,7 +127,7 @@ async fn serve_ssr_index_html(State(state): State<AppState>) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    let seo = state.settings.get_seo_metadata().await.ok();
+    let seo = load_seo_metadata(&state).await;
     let html = match seo {
         Some(meta) => inject_seo_tags(&raw_html, &meta),
         None => raw_html,

@@ -19,12 +19,18 @@ This file serves as the definitive architectural reference for any AI agent work
 - `Code` (`codes`)
 - `Setting` (`settings`)
 - `ManagedDomain` (`domains`, `domain_dns_records`)
+- `MailAccount` (`mail_accounts`)
+- `MailLog` (`mail_logs`)
 
 ## 🚀 API Endpoints (`/api/v1`)
 - `Health`: `GET /api/v1/health`
-- `Auth`: `POST /api/v1/auth/login`, `POST /api/v1/auth/forgot-password`, `GET /api/v1/auth/me`
-- `Settings`: `GET|POST /api/v1/settings`, `GET|PATCH|DELETE /api/v1/settings/{id}`, `POST /api/v1/settings/dns/verify`, `POST /api/v1/settings/dns/switch-to-domain`, `GET /api/v1/settings/ssl/certbot-status`, `POST /api/v1/settings/ssl/install-certbot`, `POST /api/v1/settings/ssl/issue`
-- `Domains`: `GET /api/v1/domains`, `GET /api/v1/domains/{id}/dns-records`
+- `Auth`: `POST /api/v1/auth/login`, `POST /api/v1/auth/forgot-password`, `GET|PATCH /api/v1/auth/me`, `POST /api/v1/auth/change-password`
+- `Users (AGS)`: `GET|POST /api/v1/users`, `GET|PATCH|DELETE /api/v1/users/{id}`, `PUT /api/v1/users/{id}/access`
+- `Roles & Permissions (AGS)`: `GET|POST /api/v1/roles`, `GET|PATCH|DELETE /api/v1/roles/{id}`, `PUT /api/v1/roles/{id}/permissions`, `GET /api/v1/permissions`
+- `Settings`: `GET|POST /api/v1/settings`, `GET|PATCH|DELETE /api/v1/settings/{id}` (`ags`)
+- `Domains`: `GET /api/v1/domains`, `PATCH /api/v1/domains/{id}`, `POST /api/v1/domains/{id}/verify-dns`, `GET /api/v1/domains/{id}/dns-records`, `GET|POST /api/v1/my-domains`, `GET /api/v1/my-domains/{id}/dns-records`, `POST /api/v1/my-domains/{id}/verify-dns`, `POST /api/v1/settings/dns/verify`, `POST /api/v1/settings/dns/switch-to-domain`, `GET /api/v1/settings/ssl/certbot-status`, `POST /api/v1/settings/ssl/install-certbot`, `POST /api/v1/settings/ssl/issue` (`domain`)
+- `MailAccounts`: `GET|POST /api/v1/mail-accounts`, `GET|PATCH|DELETE /api/v1/mail-accounts/{id}`, `GET|POST /api/v1/my-mail-accounts`, `PATCH|DELETE /api/v1/my-mail-accounts/{id}` (`mail`)
+- `MailSend`: `POST /api/v1/mail/send`, `GET /api/v1/mail/logs`, `GET /api/v1/mail/logs/{id}`, `POST /api/v1/my-mail/send`, `GET /api/v1/my-mail/logs` (`mail`)
 - `Dashboard`: `GET /api/v1/dashboard/stats`
 - `Tenants`: `GET|POST /api/v1/tenants`, `GET|PATCH|DELETE /api/v1/tenants/{id}`
 - `ApiKeys`: `GET|POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}`
@@ -51,6 +57,76 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Mobile Card Views for All Data Tables (`MobileDataCard` & `MobileDataRow`) (2026-12-01)**:
+  - Added reusable `MobileDataCard` and `MobileDataRow` primitives in `frontend/src/components/UiFeedback.tsx` and converted all 10 data tables across `ManagedDomainsPanel.tsx`, `MailAccountsPanel.tsx`, `MailSendPanel.tsx`, `AgsPanel.tsx`, `AdminDashboard.tsx`, `UserDashboard.tsx`, and `SettingsPanel.tsx` to render stacked cards on mobile (`md:hidden`) and full tables on desktop (`hidden md:block`).
+- **Collapsible Sticky Sidebar, Mobile Drawer & Settings DNS Scope Fix (2026-12-01)**:
+  - Created `frontend/src/components/DashboardShell.tsx` with a sticky viewport-height desktop sidebar (collapsible `lg:w-64` <-> `lg:w-20` persisted in `localStorage` under `smtpilot_sidebar_collapsed`, scrollable nav body, fixed bottom footer) and a compact mobile top bar + slide-over drawer with tightened main padding (`p-3 sm:p-5 lg:p-7`), wired into `AdminDashboard.tsx` and `UserDashboard.tsx`.
+  - Fixed `SettingsPanel.tsx` so `Settings -> DNS` only displays DNS records matching `dns.panel_domain` instead of falling back to `managedDomains[0]` (user mail domains).
+- **URL-Based Client Routing (`routes.ts` & `useRouter.ts`) (2026-12-01)**:
+  - Replaced hardcoded 3-route state with canonical URL routing across Landing (`/`), Auth (`/login`), Admin (`/admin`, `/admin/ips`, `/admin/suppressions`, `/admin/domains`, `/admin/mail-accounts`, `/admin/mail-send`, `/admin/ags/{users,roles,permissions}`, `/admin/settings/{category}`), and User (`/dashboard`, `/dashboard/domains`, `/dashboard/mail-accounts`, `/dashboard/mail-send`, `/dashboard/settings/profile`) with auth/role guards, safe `?redirect=` handling, and browser history support.
+- **Public Resolver Fallback for DNS Verification (`dns_inspector.rs`) (2026-12-01)**:
+  - Updated `SystemDnsInspector::query_records` to query `@1.1.1.1` and `@8.8.8.8` (or optional `DNS_VERIFY_RESOLVER` first) before falling back to the local system resolver, preventing stale local negative DNS caches (`127.0.0.53`) from causing false `0/N` verification results.
+- **Cloudflare & ArvanCloud BIND Zone Export (`dnsExport.ts`) (2026-12-01)**:
+  - Added `frontend/src/utils/dnsExport.ts` (`buildDnsExport`) supporting `"plain"`, `"cloudflare"` (BIND zone with `$ORIGIN`, `$TTL`, relative owners, trailing dots on `MX`/`CNAME`/`NS`, RFC-1035 255-char chunked `TXT` strings, and `; cf_tags=cf-proxied:false` on `A`/`AAAA`/`CNAME`), and `"arvancloud"` (clean RFC-1035 BIND zone). Replaced the single export button in `ManagedDomainsPanel.tsx` with a 3-option Export DNS dropdown.
+- **Key-First JSON i18n Dictionary (`messages.json`) (2026-12-01)**:
+  - Replaced all inline `isFa ? "..." : "..."` text ternaries across `frontend/src/components/` with a key-first JSON dictionary (`frontend/src/i18n/messages.json`) mapping each `camelCase` key to `{ "en": "...", "fa": "..." }`, consumed via `createTranslator(lang)` / `translate(lang, key, params)` in `frontend/src/i18n/index.ts`. Zero Persian strings remain in `.tsx` component files.
+- **Phase 5: Legacy UI Cleanup & Unified Architecture Finalization (2026-12-01)**:
+  - Removed legacy `tenants`, `sending_domains`, and `composer` tabs from `AdminDashboard.tsx` and renamed the unified submenu to **Domains & Mail** (`managed-domains`, `mail-accounts`, `mail-send`).
+  - Upgraded `AdminDashboard.tsx` and `UserDashboard.tsx` Overviews to display live `users`, `domains`, `mail_accounts`, and `mail_logs` stats and recent outbound mail logs (legacy backend `tenants`/`sending_domains`/`email_messages` tables/endpoints remain non-destructive and marked deprecated for backward-compatibility tests).
+- **Phase 4: Mailbox-Backed HTTP Send API & `mail_logs` (2026-12-01)**:
+  - Added migration `backend/migrations/20261201000003_CreateMailLogsTable.sql` (`mail_logs` with `UUID` PK, `mail_account_id`/`domain_id`/`user_id` FKs, `dkim_signed`, `status` `queued`/`dry_run`/`delivered`/`failed`, `smtp_response`, and partial indexes).
+  - Added `MailLogStatus`, `MailLog`, and `MailLogRepository` in `smtpilot-domain`, implemented in `PgStore` (`postgres/mail_logs.rs`) and `InMemoryStore`, plus `tracing::info!` dispatch logging in `DryRunOrSmtpTransport`.
+  - Added `MailSendService` (`smtpilot-application/src/mail_send_service.rs`) enforcing active mailbox, verified+permitted domain, and `daily_send_limit`, composing MIME + signing DKIM with the domain's private key, dispatching via `MailTransport`, and persisting `MailLog`.
+  - Registered 5 endpoints in `controllers/mail_send.rs` under `PlatformService::Mail` (bringing registry to `91` endpoints and `75` permissions).
+  - Built `MailSendPanel.tsx` (composer + signed RFC822 output + 10-per-page logs table) and mounted it in `AdminDashboard.tsx` and `UserDashboard.tsx`.
+- **Phase 3: `mail_accounts` (Mailboxes) (2026-12-01)**:
+  - Added migration `backend/migrations/20261201000002_CreateMailAccountsTable.sql` (`mail_accounts` with `UUID` PK, `domain_id` FK -> `domains`, `user_id` FK -> `users`, `local_part`, `email`, `display_name`, `password_hash`, `quota_mb`, `daily_send_limit`, `status` `active`/`suspended`, partial unique index `uq_mail_accounts_email_active WHERE deleted_at IS NULL`).
+  - Added `MailAccountStatus` & `MailAccount` (`#[serde(skip_serializing)]` on `password_hash`) & `MailAccountRepository` in `smtpilot-domain`, implemented in `PgStore` (`postgres/mail_accounts.rs`) and `InMemoryStore`.
+  - Added `MailAccountService` (`smtpilot-application/src/mail_account_service.rs`) enforcing both `domain.admin_permit == true` AND `domain.dns_status == verified` before mailbox creation (`422` otherwise), tri-state `PatchField<T>` partial updates, and direct soft-delete (`204`/`404`).
+  - Registered 9 endpoints in `controllers/mail_accounts.rs` under `PlatformService::Mail` (`/api/v1/mail-accounts*` + self-service `/api/v1/my-mail-accounts*`, bringing registry to `86` endpoints and `72` permissions).
+  - Built `MailAccountsPanel.tsx` and mounted it in both `AdminDashboard.tsx` and `UserDashboard.tsx` (with SMTP/IMAP/POP3 connection info drawer and password modal).
+- **Phase 2: Live DNS Verification for Mail Domains (2026-12-01)**:
+  - Added `DnsInspector::query_records(&self, name, record_type)` in `smtpilot-domain` & `SystemDnsInspector` (`dig +short`) in `smtpilot-infrastructure`.
+  - Added `ManagedDomainService::verify_domain_dns` & `verify_user_domain_dns` (`VerifyDomainDnsResult`), `dns_record_matches` (MX priority/trailing-dot, split-quoted DKIM TXT, SPF, DMARC, CNAME, A/AAAA), updating per-record `verification_status` (`verified`/`failed`), `meta.lastObserved`, `last_checked_at`, and domain `mx_verified`/`spf_verified`/`dkim_verified`/`dmarc_verified`/`dns_status` (`pending`/`partial`/`verified`).
+  - Registered `POST /api/v1/domains/{id}/verify-dns` (`domains.verifyDns`) and `POST /api/v1/my-domains/{id}/verify-dns` (JWT owner-scoped) in `controllers/domains.rs` (`77` endpoints, `67` permissions).
+  - Added **بررسی DNS / Verify DNS** buttons, `lastDnsCheckedAt`, and `lastObserved` tooltip in `ManagedDomainsPanel.tsx`.
+- **Frontend Global AJAX Bar, Button Loading & Skeleton States (2026-12-01)**:
+  - Added global in-flight HTTP tracking (`subscribeNetworkActivity`) in `frontend/src/services/api.ts` and `@keyframes ajaxIndeterminate` in `frontend/src/index.css`.
+  - Created `frontend/src/components/UiFeedback.tsx` (`AjaxProgressBar`, `ButtonSpinner`, `TableSkeletonRows`, `CardSkeletonGrid`, `ListSkeletonRows`) and mounted `<AjaxProgressBar />` at root in `frontend/src/App.tsx`.
+  - Updated `DataTableControls.tsx` (`loading` prop disables `TablePaginationBar` and `TableFilterBar` controls with spinner feedback) and wired table/card/list skeletons + `disabled`/spinner button states across `AgsPanel.tsx`, `ManagedDomainsPanel.tsx`, `SettingsPanel.tsx`, `AdminDashboard.tsx`, `UserDashboard.tsx`, and `AuthPage.tsx`.
+- **Phase 1: Server Infra (`settings`) vs Mail Domains (`domains`) Separation (2026-12-01)**:
+  - Added migration `backend/migrations/20261201000001_SeparateServerInfraFromMailDomains.sql`: removed panel/SSL columns (`is_primary`, `is_locked`, `ns_verified_at`, `ssl_status`, `privkey_path`, `fullchain_path`) from `domains` and added `mx_verified`, `dns_status` (`pending`/`partial`/`verified`), `last_dns_checked_at`.
+  - Consolidated all Server Infrastructure keys in `backend/registries/settings.json` (`dns.server_ipv4`, `dns.server_ipv6`, `dns.panel_domain`, `dns.mail_hostname`, `dns.panel_domain_locked`, `dns.last_ns_verified_at`, `ssl.status`, `ssl.privkey_path`, `ssl.fullchain_path`).
+  - Updated `ManagedDomainService::create_user_domain` to generate 6 Send+Receive (Mailbox) DNS records (`MX`, `SPF`, `DKIM`, `DMARC`, `autoconfig`, `autodiscover`) pointing to the server's `mail_hostname` and IPv4/IPv6, and `switch_to_domain` to generate 8 records (2 platform `A` + 6 mail records).
+- **DNS Per-Cell Copy, Plain-Text Export & Admin `adminPermit` Toggle (2026-11-30)**:
+  - Added `PATCH /api/v1/domains/{id}` (`domains.update`, `UpdateManagedDomainDto` with `PatchField<bool>` `admin_permit` and `PatchField<ManagedDomainStatus>` `status`).
+  - Updated `ManagedDomainsPanel.tsx`: replaced row-level Copy column with per-cell `CopyCell` (`dir="ltr"`), added plain-text BIND-style `.txt` export in both admin and user panels, and made `adminPermit` clickable in `scope="admin"`.
+- **User Panel Self-Service Domain Management (`my-domains`) (2026-11-30)**:
+  - Added `GET|POST /api/v1/my-domains` and `GET /api/v1/my-domains/{id}/dns-records` under `PlatformService::Domain` with `need_authentication = true` and `need_authorization = false` (ownership enforced in `ManagedDomainService::create_user_domain` and `list_user_dns_records`).
+  - Reused `ManagedDomainsPanel` with `scope="user"` inside an expandable **مدیریت دامنه -> دامنه‌ها** menu in `UserDashboard.tsx`, including an Add New Domain form.
+- **Admin Domain Management Menu & ManagedDomainsPanel (2026-11-30)**:
+  - Added `ManagedDomainListFilter` (`domain`, `status`, `sslStatus`) and `DnsRecordListFilter` (`type`, `name`, `purpose`) LIKE filtering to `ManagedDomainService` and `controllers/domains.rs`.
+  - Added expandable **مدیریت دامنه / Domain Management** sidebar menu -> **دامنه‌ها / Domains** in `AdminDashboard.tsx` rendering `ManagedDomainsPanel.tsx` (10-per-page pagination, LIKE filter bar + active filter chips, and toggleable per-domain **رکوردهای DNS** panel with rose active state).
+- **User Panel Self-Service Settings -> Profile & Password Change (2026-11-30)**:
+  - Added `PATCH /api/v1/auth/me` (`AuthService::update_profile`) and `POST /api/v1/auth/change-password` (`AuthService::change_own_password`) under `PlatformService::Ags` with `need_authentication = true` and `need_authorization = false` (users can only modify their own account via JWT `AuthenticatedSubject`, no ACL permission required).
+  - Updated `UserDashboard.tsx` with an expandable **تنظیمات / Settings** sidebar menu containing **پروفایل / Profile**, allowing users to edit `username`, `email`, `countryCode`, `phone` (tri-state partial update) and change their password.
+- **Standardized 10-Per-Page Pagination, LIKE Column Filtering & Toggleable AGS Drawers (2026-11-30)**:
+  - **Table UX Standard**: All admin tables follow the reusable `DataTableControls.tsx` pattern: 10 items per page (`TablePaginationBar`), a Filter toggle button in the table header opening `TableFilterBar` directly underneath the header (column selector + `LIKE` value input), and a full-width `TableActiveFiltersBar` box above the table displaying each active filter as a removable `×` chip.
+  - Added `UserListFilter` (`username`, `email`, `phone`) and `RoleListFilter` (`key`, `title`) case-insensitive `LIKE` filtering in `ags_access_service.rs` and `controllers/users.rs` / `controllers/roles.rs`.
+  - Updated `AgsPanel.tsx`: Users table has independent `username`, `email`, and `phone` columns (no permissions count column); Roles table has two data columns (`title`, `key`); both "نقش و دسترسی" and "ویرایش دسترسی‌ها" panels are closed by default and toggle open/closed or switch cleanly between rows.
+- **AGS Access Management (Users, Roles, Permissions) & Admin Submenu (2026-11-30)**:
+  - Added `UserAdminView` and `RoleWithPermissions` entities, extended `UserRepository`, and added `RoleRepository` and `PermissionRepository` in `smtpilot-domain`, implemented in both `PgStore` (`postgres/users.rs`, `postgres/roles.rs`) and `InMemoryStore`.
+  - Added `UserManagementService` and `RoleManagementService` (`smtpilot-application/src/ags_access_service.rs`) with full CRUD, tri-state `PatchField<T>` updates, direct soft-delete (`204`/`404`), and `role_user`/`permission_user`/`permission_role` syncing.
+  - Added `controllers/users.rs` and `controllers/roles.rs` under `PlatformService::Ags` (bringing total registry to `69` endpoints and `65` permissions).
+  - Added expandable **AGS** sidebar submenu (`Users`, `Roles`, `Permissions & Grants`) and `AgsPanel.tsx` in `AdminDashboard.tsx`.
+- **AGS, `settings`, and `domain` Service Hardening & SRP Separation (2026-11-30)**:
+  - Added migration `backend/migrations/20261130000001_HardenAgsSettingsAndDomainServiceSchema.sql`:
+    - Added `PlatformService::Domain` (`'domain'`) alongside `'ags'` and `'mail'` in `endpoints`.
+    - Hardened `users` (`chk_users_identity_present`, `chk_users_email_lower`, `chk_users_username_lower`, and `uq_users_phone_active` scoped by `COALESCE(country_code, '')`) and `codes` (`purpose` column + `idx_codes_lookup`).
+    - Added `settings.is_secret` (with `Setting::redacted()` masking in `SettingService`) and removed redundant domain/SSL state keys (`dns.panel_domain`, `dns.panel_domain_locked`, `dns.last_ns_verified_at`, `ssl.privkey_path`, `ssl.fullchain_path`) from `settings` and `settings.json`.
+    - Promoted `domains` as the single source of truth (`is_primary`, `is_locked`, `ns_verified_at`, `dkim_selector`, `dkim_public_key`, `dkim_private_key` with `#[serde(skip_serializing)]`, `spf_verified`, `dkim_verified`, `dmarc_verified`, `chk_domains_domain_lower`, `uq_domains_primary_active`) and removed `dkimPrivateKeyPem` from `meta`.
+    - Added `priority`, `purpose`, `verification_status`, `verified_at`, `last_checked_at`, and `idx_domain_dns_records_domain_type_name` to `domain_dns_records`, restricting `type` to standard DNS record types.
+  - Extracted `ManagedDomainService` (`smtpilot-application/src/managed_domain_service.rs`) from `SettingService` and registered all 7 domain/DNS/SSL endpoints under `PlatformService::Domain` in `smtpilot-api/src/controllers/domains.rs`.
 - **SEO/SSR Meta Injection, SSL/Certbot Management, `domains` & `domain_dns_records` (2026-11-29)**:
   - Added migration `backend/migrations/20261129000003_AddSeoSslCategoriesAndDomainsTables.sql` (`seo` & `ssl` setting categories, `domains` table, `domain_dns_records` table with `jsonb` `meta`).
   - Wired `seo.*` & `ssl.*` in `backend/registries/settings.json`, `SystemCertbotManager` (`smtpilot-infrastructure/src/certbot.rs`), live `general.allow_registration` in `AuthService`, immutable `dns.panel_domain` lock + auto-provisioning of `domains` & 9 Stalwart-style `domain_dns_records` on `switch_to_domain`, CLI `reset-host-lock`, `/api/v1/health` host-lock bypass, and SSR HTML meta injection + `/robots.txt` + `/sitemap.xml` in `smtpilot-api/src/lib.rs`.

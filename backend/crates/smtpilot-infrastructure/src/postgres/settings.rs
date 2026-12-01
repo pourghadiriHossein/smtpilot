@@ -18,6 +18,7 @@ fn row_to_setting(row: &sqlx::postgres::PgRow) -> Result<Setting, AppError> {
         title: row.get("title"),
         key: row.get("key"),
         value: row.get("value"),
+        is_secret: row.get("is_secret"),
         meta: row.get("meta"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
@@ -35,7 +36,7 @@ impl SettingRepository for PgStore {
         let trash_cond = trash_sql(trash);
         let rows = if let Some(cat) = category {
             let sql = format!(
-                "SELECT id, category, title, key, value, meta, created_at, updated_at, deleted_at \
+                "SELECT id, category, title, key, value, is_secret, meta, created_at, updated_at, deleted_at \
                  FROM settings \
                  WHERE {} AND category = $1 \
                  ORDER BY category ASC, key ASC",
@@ -48,7 +49,7 @@ impl SettingRepository for PgStore {
                 .map_err(map_db_error)?
         } else {
             let sql = format!(
-                "SELECT id, category, title, key, value, meta, created_at, updated_at, deleted_at \
+                "SELECT id, category, title, key, value, is_secret, meta, created_at, updated_at, deleted_at \
                  FROM settings \
                  WHERE {} \
                  ORDER BY category ASC, key ASC",
@@ -65,7 +66,7 @@ impl SettingRepository for PgStore {
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Setting>, AppError> {
         let row = sqlx::query(
-            "SELECT id, category, title, key, value, meta, created_at, updated_at, deleted_at \
+            "SELECT id, category, title, key, value, is_secret, meta, created_at, updated_at, deleted_at \
              FROM settings \
              WHERE id = $1 AND deleted_at IS NULL \
              LIMIT 1",
@@ -80,7 +81,7 @@ impl SettingRepository for PgStore {
 
     async fn find_active_by_key(&self, key: &str) -> Result<Option<Setting>, AppError> {
         let row = sqlx::query(
-            "SELECT id, category, title, key, value, meta, created_at, updated_at, deleted_at \
+            "SELECT id, category, title, key, value, is_secret, meta, created_at, updated_at, deleted_at \
              FROM settings \
              WHERE key = $1 AND deleted_at IS NULL \
              LIMIT 1",
@@ -95,23 +96,25 @@ impl SettingRepository for PgStore {
 
     async fn save(&self, setting: Setting) -> Result<Setting, AppError> {
         let row = sqlx::query(
-            "INSERT INTO settings (id, category, title, key, value, meta, created_at, updated_at, deleted_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+            "INSERT INTO settings (id, category, title, key, value, is_secret, meta, created_at, updated_at, deleted_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
              ON CONFLICT (id) DO UPDATE SET \
                 category = EXCLUDED.category, \
                 title = EXCLUDED.title, \
                 key = EXCLUDED.key, \
                 value = EXCLUDED.value, \
+                is_secret = EXCLUDED.is_secret, \
                 meta = EXCLUDED.meta, \
                 updated_at = EXCLUDED.updated_at, \
                 deleted_at = EXCLUDED.deleted_at \
-             RETURNING id, category, title, key, value, meta, created_at, updated_at, deleted_at",
+             RETURNING id, category, title, key, value, is_secret, meta, created_at, updated_at, deleted_at",
         )
         .bind(setting.id)
         .bind(setting_category_to_db(setting.category))
         .bind(&setting.title)
         .bind(&setting.key)
         .bind(&setting.value)
+        .bind(setting.is_secret)
         .bind(&setting.meta)
         .bind(setting.created_at)
         .bind(setting.updated_at)
@@ -134,14 +137,15 @@ impl SettingRepository for PgStore {
                 item.meta.clone()
             };
             let res = sqlx::query(
-                "INSERT INTO settings (category, title, key, value, meta) \
-                 VALUES ($1, $2, $3, $4, $5) \
+                "INSERT INTO settings (category, title, key, value, is_secret, meta) \
+                 VALUES ($1, $2, $3, $4, $5, $6) \
                  ON CONFLICT (key) WHERE deleted_at IS NULL DO NOTHING",
             )
             .bind(setting_category_to_db(item.category))
             .bind(&item.title)
             .bind(&item.key)
             .bind(&item.value)
+            .bind(item.is_secret)
             .bind(&meta)
             .execute(&mut *tx)
             .await

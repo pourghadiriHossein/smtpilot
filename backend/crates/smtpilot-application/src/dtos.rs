@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use smtpilot_domain::{
-    InboundEventType, IpStatus, PatchField, SettingCategory, StreamType, SuppressionReason,
-    TenantStatus,
+    InboundEventType, IpStatus, MailAccountStatus, ManagedDomainStatus, PatchField,
+    SettingCategory, StreamType, SuppressionReason, TenantStatus, UserStatus,
 };
 use uuid::Uuid;
 
@@ -193,6 +193,8 @@ pub struct CreateSettingDto {
     pub title: String,
     pub key: String,
     pub value: Option<String>,
+    #[serde(default)]
+    pub is_secret: bool,
     pub meta: Option<serde_json::Value>,
 }
 
@@ -207,6 +209,8 @@ pub struct UpdateSettingDto {
     pub key: PatchField<String>,
     #[serde(default)]
     pub value: PatchField<String>,
+    #[serde(default)]
+    pub is_secret: PatchField<bool>,
     #[serde(default)]
     pub meta: PatchField<serde_json::Value>,
 }
@@ -240,4 +244,136 @@ pub struct SeoMetadata {
     pub canonical_url: Option<String>,
     pub panel_domain: Option<String>,
     pub protocol: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateUserDto {
+    pub username: Option<String>,
+    pub email: Option<String>,
+    pub country_code: Option<String>,
+    pub phone: Option<String>,
+    pub password: String,
+    pub status: Option<UserStatus>,
+    pub roles: Option<Vec<String>>,
+    pub permissions: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateUserDto {
+    #[serde(default)]
+    pub username: PatchField<String>,
+    #[serde(default)]
+    pub email: PatchField<String>,
+    #[serde(default)]
+    pub country_code: PatchField<String>,
+    #[serde(default)]
+    pub phone: PatchField<String>,
+    #[serde(default)]
+    pub password: PatchField<String>,
+    #[serde(default)]
+    pub status: PatchField<UserStatus>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncUserAccessDto {
+    pub roles: Option<Vec<String>>,
+    pub permissions: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateRoleDto {
+    pub key: String,
+    pub title: String,
+    pub permissions: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateRoleDto {
+    #[serde(default)]
+    pub key: PatchField<String>,
+    #[serde(default)]
+    pub title: PatchField<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRolePermissionsDto {
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProfileDto {
+    #[serde(default)]
+    pub username: PatchField<String>,
+    #[serde(default)]
+    pub email: PatchField<String>,
+    #[serde(default)]
+    pub country_code: PatchField<String>,
+    #[serde(default)]
+    pub phone: PatchField<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeOwnPasswordDto {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateMyDomainDto {
+    pub domain: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateManagedDomainDto {
+    #[serde(default)]
+    pub admin_permit: PatchField<bool>,
+    #[serde(default)]
+    pub status: PatchField<ManagedDomainStatus>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateMailAccountDto {
+    pub domain_id: Uuid,
+    pub local_part: String,
+    pub display_name: Option<String>,
+    pub password: String,
+    pub quota_mb: Option<i32>,
+    pub daily_send_limit: Option<i32>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateMailAccountDto {
+    #[serde(default)]
+    pub display_name: PatchField<String>,
+    #[serde(default)]
+    pub password: PatchField<String>,
+    #[serde(default)]
+    pub quota_mb: PatchField<i32>,
+    #[serde(default)]
+    pub daily_send_limit: PatchField<i32>,
+    #[serde(default)]
+    pub status: PatchField<MailAccountStatus>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMailboxEmailDto {
+    pub mail_account_id: Uuid,
+    pub to_email: String,
+    pub subject: String,
+    pub html_body: Option<String>,
+    pub text_body: Option<String>,
+    pub unsubscribe_url: Option<String>,
 }

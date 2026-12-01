@@ -78,6 +78,12 @@ export const translations = {
       domains: "دامنه‌ها و DNS",
       composer: "ارسال و پیش‌نمایش MIME",
       suppressions: "لیست توقف و Bounce",
+      domainMgmt: "مدیریت دامنه",
+      managedDomains: "دامنه‌ها",
+      ags: "مدیریت دسترسی (AGS)",
+      agsUsers: "کاربران",
+      agsRoles: "نقش‌ها",
+      agsPermissions: "دسترسی‌ها و مجوزها",
       settings: "تنظیمات سیستم"
     },
     settings: {
@@ -100,7 +106,7 @@ export const translations = {
       edit: "ویرایش",
       cancel: "انصراف",
       delete: "حذف",
-      emptyValue: "خالی",
+      emptyValue: "null",
       dnsCardTitle: "انتقال دسترسی پنل از IP به دامنه اختصاصی",
       dnsCardDesc:
         "ابتدا دامنه و IP عمومی سرور را وارد کرده و رکوردهای NS و A را در شبکه بررسی کنید. پس از تایید، می‌توانید دسترسی مستقیم با IP را غیرفعال و پنل را به دامنه منتقل کنید.",
@@ -249,6 +255,12 @@ export const translations = {
       domains: "Domains & DNS",
       composer: "Composer & MIME",
       suppressions: "Suppressions & Bounces",
+      domainMgmt: "Domain Management",
+      managedDomains: "Domains",
+      ags: "AGS Access Control",
+      agsUsers: "Users",
+      agsRoles: "Roles",
+      agsPermissions: "Permissions & Grants",
       settings: "System Settings"
     },
     settings: {
@@ -271,7 +283,7 @@ export const translations = {
       edit: "Edit",
       cancel: "Cancel",
       delete: "Delete",
-      emptyValue: "Empty",
+      emptyValue: "null",
       dnsCardTitle: "Switch Panel Access from IP to Domain",
       dnsCardDesc:
         "Enter your panel domain and server public IP, then verify NS and A records. Once verified, switch to domain-only mode to block direct IP access.",

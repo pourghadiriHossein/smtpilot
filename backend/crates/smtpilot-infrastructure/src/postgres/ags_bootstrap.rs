@@ -84,7 +84,7 @@ impl AgsBootstrapRepository for PgStore {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_string);
+            .map(str::to_lowercase);
         let email = input
             .email
             .as_deref()

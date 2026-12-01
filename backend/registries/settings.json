@@ -30,8 +30,15 @@
     },
     {
       "category": "dns",
-      "title": "Server Public IP",
-      "key": "dns.server_ip",
+      "title": "Server Public IPv4",
+      "key": "dns.server_ipv4",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Server Public IPv6",
+      "key": "dns.server_ipv6",
       "value": null,
       "meta": { "inputType": "text", "requiresRestart": false }
     },
@@ -39,6 +46,13 @@
       "category": "dns",
       "title": "Panel Domain",
       "key": "dns.panel_domain",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Mail Server Hostname",
+      "key": "dns.mail_hostname",
       "value": null,
       "meta": { "inputType": "text", "requiresRestart": false }
     },
@@ -58,13 +72,6 @@
     },
     {
       "category": "dns",
-      "title": "Last NS Verified At",
-      "key": "dns.last_ns_verified_at",
-      "value": null,
-      "meta": { "inputType": "datetime", "readonly": true, "requiresRestart": false }
-    },
-    {
-      "category": "dns",
       "title": "Panel Protocol",
       "key": "dns.protocol",
       "value": "http",
@@ -76,6 +83,13 @@
       "key": "dns.panel_domain_locked",
       "value": "false",
       "meta": { "inputType": "boolean", "readonly": true, "requiresRestart": false }
+    },
+    {
+      "category": "dns",
+      "title": "Last NS Verified At",
+      "key": "dns.last_ns_verified_at",
+      "value": null,
+      "meta": { "inputType": "datetime", "readonly": true, "requiresRestart": false }
     },
     {
       "category": "seo",
@@ -125,6 +139,13 @@
       "key": "ssl.mode",
       "value": "external",
       "meta": { "inputType": "select", "options": ["external", "internal"], "requiresRestart": false }
+    },
+    {
+      "category": "ssl",
+      "title": "SSL Certificate Status",
+      "key": "ssl.status",
+      "value": "invalid",
+      "meta": { "inputType": "text", "readonly": true, "requiresRestart": false }
     },
     {
       "category": "ssl",

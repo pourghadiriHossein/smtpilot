@@ -7,24 +7,40 @@ use smtpilot_domain::{
 };
 
 use super::codec::{
-    dns_record_type_from_db, dns_record_type_to_db, managed_domain_status_from_db,
-    managed_domain_status_to_db, ssl_status_from_db, ssl_status_to_db, trash_sql,
+    dns_record_type_from_db, dns_record_type_to_db, dns_verification_status_from_db,
+    dns_verification_status_to_db, domain_dns_status_from_db, domain_dns_status_to_db,
+    managed_domain_status_from_db, managed_domain_status_to_db, trash_sql,
 };
 use super::error::map_db_error;
 use super::PgStore;
 
+const DOMAIN_COLUMNS: &str = "id, user_id, domain, status, admin_permit, \
+    dkim_selector, dkim_public_key, dkim_private_key, \
+    mx_verified, spf_verified, dkim_verified, dmarc_verified, dns_status, last_dns_checked_at, \
+    meta, created_at, updated_at, deleted_at";
+
+const DNS_RECORD_COLUMNS: &str = "id, domain_id, type, name, value, ttl, priority, purpose, \
+    verification_status, verified_at, last_checked_at, is_proxied, provider_record_id, \
+    meta, created_at, updated_at, deleted_at";
+
 fn row_to_domain(row: &sqlx::postgres::PgRow) -> Result<ManagedDomain, AppError> {
-    let ssl_raw: String = row.get("ssl_status");
     let status_raw: String = row.get("status");
+    let dns_status_raw: String = row.get("dns_status");
     Ok(ManagedDomain {
         id: row.get("id"),
         user_id: row.get("user_id"),
         domain: row.get("domain"),
-        ssl_status: ssl_status_from_db(&ssl_raw)?,
-        privkey_path: row.get("privkey_path"),
-        fullchain_path: row.get("fullchain_path"),
         status: managed_domain_status_from_db(&status_raw)?,
         admin_permit: row.get("admin_permit"),
+        dkim_selector: row.get("dkim_selector"),
+        dkim_public_key: row.get("dkim_public_key"),
+        dkim_private_key: row.get("dkim_private_key"),
+        mx_verified: row.get("mx_verified"),
+        spf_verified: row.get("spf_verified"),
+        dkim_verified: row.get("dkim_verified"),
+        dmarc_verified: row.get("dmarc_verified"),
+        dns_status: domain_dns_status_from_db(&dns_status_raw)?,
+        last_dns_checked_at: row.get("last_dns_checked_at"),
         meta: row.get("meta"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
@@ -34,6 +50,7 @@ fn row_to_domain(row: &sqlx::postgres::PgRow) -> Result<ManagedDomain, AppError>
 
 fn row_to_dns_record(row: &sqlx::postgres::PgRow) -> Result<DomainDnsRecord, AppError> {
     let type_raw: String = row.get("type");
+    let ver_raw: String = row.get("verification_status");
     Ok(DomainDnsRecord {
         id: row.get("id"),
         domain_id: row.get("domain_id"),
@@ -41,6 +58,11 @@ fn row_to_dns_record(row: &sqlx::postgres::PgRow) -> Result<DomainDnsRecord, App
         name: row.get("name"),
         value: row.get("value"),
         ttl: row.get("ttl"),
+        priority: row.get("priority"),
+        purpose: row.get("purpose"),
+        verification_status: dns_verification_status_from_db(&ver_raw)?,
+        verified_at: row.get("verified_at"),
+        last_checked_at: row.get("last_checked_at"),
         is_proxied: row.get("is_proxied"),
         provider_record_id: row.get("provider_record_id"),
         meta: row.get("meta"),
@@ -60,12 +82,8 @@ impl ManagedDomainRepository for PgStore {
         let trash_cond = trash_sql(trash);
         let rows = if let Some(uid) = user_id {
             let sql = format!(
-                "SELECT id, user_id, domain, ssl_status, privkey_path, fullchain_path, \
-                        status, admin_permit, meta, created_at, updated_at, deleted_at \
-                 FROM domains \
-                 WHERE {} AND user_id = $1 \
-                 ORDER BY created_at DESC",
-                trash_cond
+                "SELECT {} FROM domains WHERE {} AND user_id = $1 ORDER BY created_at DESC",
+                DOMAIN_COLUMNS, trash_cond
             );
             sqlx::query(&sql)
                 .bind(uid)
@@ -74,12 +92,8 @@ impl ManagedDomainRepository for PgStore {
                 .map_err(map_db_error)?
         } else {
             let sql = format!(
-                "SELECT id, user_id, domain, ssl_status, privkey_path, fullchain_path, \
-                        status, admin_permit, meta, created_at, updated_at, deleted_at \
-                 FROM domains \
-                 WHERE {} \
-                 ORDER BY created_at DESC",
-                trash_cond
+                "SELECT {} FROM domains WHERE {} ORDER BY created_at DESC",
+                DOMAIN_COLUMNS, trash_cond
             );
             sqlx::query(&sql)
                 .fetch_all(&self.pool)
@@ -91,17 +105,15 @@ impl ManagedDomainRepository for PgStore {
     }
 
     async fn find_domain_by_id(&self, id: Uuid) -> Result<Option<ManagedDomain>, AppError> {
-        let row = sqlx::query(
-            "SELECT id, user_id, domain, ssl_status, privkey_path, fullchain_path, \
-                    status, admin_permit, meta, created_at, updated_at, deleted_at \
-             FROM domains \
-             WHERE id = $1 AND deleted_at IS NULL \
-             LIMIT 1",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_db_error)?;
+        let sql = format!(
+            "SELECT {} FROM domains WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+            DOMAIN_COLUMNS
+        );
+        let row = sqlx::query(&sql)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db_error)?;
 
         row.as_ref().map(row_to_domain).transpose()
     }
@@ -110,55 +122,72 @@ impl ManagedDomainRepository for PgStore {
         &self,
         domain: &str,
     ) -> Result<Option<ManagedDomain>, AppError> {
-        let row = sqlx::query(
-            "SELECT id, user_id, domain, ssl_status, privkey_path, fullchain_path, \
-                    status, admin_permit, meta, created_at, updated_at, deleted_at \
-             FROM domains \
-             WHERE LOWER(domain) = LOWER($1) AND deleted_at IS NULL \
-             LIMIT 1",
-        )
-        .bind(domain.trim())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_db_error)?;
+        let sql = format!(
+            "SELECT {} FROM domains WHERE LOWER(domain) = LOWER($1) AND deleted_at IS NULL LIMIT 1",
+            DOMAIN_COLUMNS
+        );
+        let row = sqlx::query(&sql)
+            .bind(domain.trim())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db_error)?;
 
         row.as_ref().map(row_to_domain).transpose()
     }
 
     async fn save_domain(&self, domain: ManagedDomain) -> Result<ManagedDomain, AppError> {
-        let row = sqlx::query(
+        let normalized_domain = domain.domain.trim().to_lowercase();
+        let sql = format!(
             "INSERT INTO domains ( \
-                id, user_id, domain, ssl_status, privkey_path, fullchain_path, \
-                status, admin_permit, meta, created_at, updated_at, deleted_at \
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+                {cols} \
+             ) VALUES ( \
+                $1, $2, $3, $4, $5, \
+                $6, $7, $8, \
+                $9, $10, $11, $12, $13, $14, \
+                $15, $16, $17, $18 \
+             ) \
              ON CONFLICT (id) DO UPDATE SET \
                 domain = EXCLUDED.domain, \
-                ssl_status = EXCLUDED.ssl_status, \
-                privkey_path = EXCLUDED.privkey_path, \
-                fullchain_path = EXCLUDED.fullchain_path, \
                 status = EXCLUDED.status, \
                 admin_permit = EXCLUDED.admin_permit, \
+                dkim_selector = EXCLUDED.dkim_selector, \
+                dkim_public_key = EXCLUDED.dkim_public_key, \
+                dkim_private_key = EXCLUDED.dkim_private_key, \
+                mx_verified = EXCLUDED.mx_verified, \
+                spf_verified = EXCLUDED.spf_verified, \
+                dkim_verified = EXCLUDED.dkim_verified, \
+                dmarc_verified = EXCLUDED.dmarc_verified, \
+                dns_status = EXCLUDED.dns_status, \
+                last_dns_checked_at = EXCLUDED.last_dns_checked_at, \
                 meta = EXCLUDED.meta, \
                 updated_at = EXCLUDED.updated_at, \
                 deleted_at = EXCLUDED.deleted_at \
-             RETURNING id, user_id, domain, ssl_status, privkey_path, fullchain_path, \
-                       status, admin_permit, meta, created_at, updated_at, deleted_at",
-        )
-        .bind(domain.id)
-        .bind(domain.user_id)
-        .bind(&domain.domain)
-        .bind(ssl_status_to_db(domain.ssl_status))
-        .bind(&domain.privkey_path)
-        .bind(&domain.fullchain_path)
-        .bind(managed_domain_status_to_db(domain.status))
-        .bind(domain.admin_permit)
-        .bind(&domain.meta)
-        .bind(domain.created_at)
-        .bind(domain.updated_at)
-        .bind(domain.deleted_at)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_db_error)?;
+             RETURNING {cols}",
+            cols = DOMAIN_COLUMNS
+        );
+
+        let row = sqlx::query(&sql)
+            .bind(domain.id)
+            .bind(domain.user_id)
+            .bind(&normalized_domain)
+            .bind(managed_domain_status_to_db(domain.status))
+            .bind(domain.admin_permit)
+            .bind(&domain.dkim_selector)
+            .bind(&domain.dkim_public_key)
+            .bind(&domain.dkim_private_key)
+            .bind(domain.mx_verified)
+            .bind(domain.spf_verified)
+            .bind(domain.dkim_verified)
+            .bind(domain.dmarc_verified)
+            .bind(domain_dns_status_to_db(domain.dns_status))
+            .bind(domain.last_dns_checked_at)
+            .bind(&domain.meta)
+            .bind(domain.created_at)
+            .bind(domain.updated_at)
+            .bind(domain.deleted_at)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_db_error)?;
 
         row_to_domain(&row)
     }
@@ -170,12 +199,10 @@ impl ManagedDomainRepository for PgStore {
     ) -> Result<Vec<DomainDnsRecord>, AppError> {
         let trash_cond = trash_sql(trash);
         let sql = format!(
-            "SELECT id, domain_id, type, name, value, ttl, is_proxied, provider_record_id, \
-                    meta, created_at, updated_at, deleted_at \
-             FROM domain_dns_records \
+            "SELECT {} FROM domain_dns_records \
              WHERE {} AND domain_id = $1 \
              ORDER BY created_at ASC, type ASC, name ASC",
-            trash_cond
+            DNS_RECORD_COLUMNS, trash_cond
         );
         let rows = sqlx::query(&sql)
             .bind(domain_id)
@@ -199,31 +226,36 @@ impl ManagedDomainRepository for PgStore {
             .await
             .map_err(map_db_error)?;
 
+        let insert_sql = format!(
+            "INSERT INTO domain_dns_records ({cols}) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
+             RETURNING {cols}",
+            cols = DNS_RECORD_COLUMNS
+        );
+
         let mut saved = Vec::with_capacity(records.len());
         for rec in records {
-            let row = sqlx::query(
-                "INSERT INTO domain_dns_records ( \
-                    id, domain_id, type, name, value, ttl, is_proxied, provider_record_id, \
-                    meta, created_at, updated_at, deleted_at \
-                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
-                 RETURNING id, domain_id, type, name, value, ttl, is_proxied, provider_record_id, \
-                           meta, created_at, updated_at, deleted_at",
-            )
-            .bind(rec.id)
-            .bind(rec.domain_id)
-            .bind(dns_record_type_to_db(rec.record_type))
-            .bind(&rec.name)
-            .bind(&rec.value)
-            .bind(rec.ttl)
-            .bind(rec.is_proxied)
-            .bind(&rec.provider_record_id)
-            .bind(&rec.meta)
-            .bind(rec.created_at)
-            .bind(rec.updated_at)
-            .bind(rec.deleted_at)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(map_db_error)?;
+            let row = sqlx::query(&insert_sql)
+                .bind(rec.id)
+                .bind(rec.domain_id)
+                .bind(dns_record_type_to_db(rec.record_type))
+                .bind(&rec.name)
+                .bind(&rec.value)
+                .bind(rec.ttl)
+                .bind(rec.priority)
+                .bind(&rec.purpose)
+                .bind(dns_verification_status_to_db(rec.verification_status))
+                .bind(rec.verified_at)
+                .bind(rec.last_checked_at)
+                .bind(rec.is_proxied)
+                .bind(&rec.provider_record_id)
+                .bind(&rec.meta)
+                .bind(rec.created_at)
+                .bind(rec.updated_at)
+                .bind(rec.deleted_at)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(map_db_error)?;
 
             saved.push(row_to_dns_record(&row)?);
         }

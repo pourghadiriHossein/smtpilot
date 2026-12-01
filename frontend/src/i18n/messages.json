@@ -1,0 +1,762 @@
+{
+  "activeFilters": {
+    "en": "Active filters:",
+    "fa": "فیلترهای فعال:"
+  },
+  "clearAll": {
+    "en": "Clear all",
+    "fa": "پاک کردن همه"
+  },
+  "filterByPlaceholder": {
+    "en": "Filter by {{label}}...",
+    "fa": "جستجو بر اساس {{label}}..."
+  },
+  "applyFilter": {
+    "en": "Apply",
+    "fa": "اعمال فیلتر"
+  },
+  "tableNoRecords": {
+    "en": "No records",
+    "fa": "موردی یافت نشد"
+  },
+  "tableShowingRange": {
+    "en": "Showing {{from}}–{{to}} of {{total}} (Page {{current}} of {{last}})",
+    "fa": "نمایش {{from}} تا {{to}} از {{total}} مورد (صفحه {{current}} از {{last}})"
+  },
+  "prevPage": {
+    "en": "Prev",
+    "fa": "قبلی"
+  },
+  "nextPage": {
+    "en": "Next",
+    "fa": "بعدی"
+  },
+  "domainsAndMail": {
+    "en": "Domains & Mail",
+    "fa": "مدیریت دامنه و ایمیل"
+  },
+  "mailboxes": {
+    "en": "Mailboxes",
+    "fa": "اکانت‌های ایمیل"
+  },
+  "sendAndLogs": {
+    "en": "Send & Logs",
+    "fa": "ارسال ایمیل و لاگ‌ها"
+  },
+  "totalUsers": {
+    "en": "Total Users",
+    "fa": "کل کاربران"
+  },
+  "managedDomains": {
+    "en": "Managed Domains",
+    "fa": "کل دامنه‌ها"
+  },
+  "verifiedDomains": {
+    "en": "Verified Domains",
+    "fa": "دامنه‌های تاییدشده DNS"
+  },
+  "dispatchedEmails": {
+    "en": "Dispatched Emails",
+    "fa": "ایمیل‌های ارسالی"
+  },
+  "recentOutboundMailLogs": {
+    "en": "Recent Outbound Mail Logs",
+    "fa": "آخرین ایمیل‌های ارسالی"
+  },
+  "from": {
+    "en": "From",
+    "fa": "فرستنده"
+  },
+  "to": {
+    "en": "To",
+    "fa": "گیرنده"
+  },
+  "subject": {
+    "en": "Subject",
+    "fa": "موضوع"
+  },
+  "status": {
+    "en": "Status",
+    "fa": "وضعیت"
+  },
+  "noOutboundMailLogs": {
+    "en": "No outbound mail logs yet.",
+    "fa": "هنوز ایمیلی ارسال نشده است."
+  },
+  "profileSaved": {
+    "en": "Profile updated successfully.",
+    "fa": "اطلاعات پروفایل با موفقیت ذخیره شد."
+  },
+  "currentPasswordRequired": {
+    "en": "Current password is required.",
+    "fa": "لطفاً رمز عبور فعلی را وارد کنید."
+  },
+  "passwordMinLength": {
+    "en": "Password must be at least 6 characters.",
+    "fa": "رمز عبور باید حداقل ۶ کاراکتر باشد."
+  },
+  "newPasswordMinLength": {
+    "en": "New password must be at least 6 characters.",
+    "fa": "رمز عبور جدید باید حداقل ۶ کاراکتر باشد."
+  },
+  "confirmPasswordNotMatch": {
+    "en": "New password and confirmation do not match.",
+    "fa": "رمز عبور جدید و تکرار آن یکسان نیستند."
+  },
+  "passwordAndConfirmMismatch": {
+    "en": "Password and confirmation do not match.",
+    "fa": "رمز عبور و تکرار آن یکسان نیستند."
+  },
+  "ownPasswordChanged": {
+    "en": "Password changed successfully.",
+    "fa": "رمز عبور شما با موفقیت تغییر یافت."
+  },
+  "userOverview": {
+    "en": "Overview",
+    "fa": "داشبورد و حساب کاربری"
+  },
+  "settings": {
+    "en": "Settings",
+    "fa": "تنظیمات"
+  },
+  "profile": {
+    "en": "Profile",
+    "fa": "پروفایل"
+  },
+  "myDomains": {
+    "en": "My Domains",
+    "fa": "دامنه‌های من"
+  },
+  "myVerifiedDnsDomains": {
+    "en": "Verified DNS Domains",
+    "fa": "دامنه‌های تاییدشده DNS"
+  },
+  "myMailboxes": {
+    "en": "My Mailboxes",
+    "fa": "اکانت‌های ایمیل من"
+  },
+  "sentEmails": {
+    "en": "Sent Emails",
+    "fa": "ایمیل‌های ارسالی"
+  },
+  "recentSentEmails": {
+    "en": "Recent Sent Emails",
+    "fa": "آخرین ایمیل‌های ارسالی"
+  },
+  "profileSettings": {
+    "en": "Profile Settings",
+    "fa": "تنظیمات پروفایل"
+  },
+  "profileSettingsDesc": {
+    "en": "Update your personal profile information and account password.",
+    "fa": "اطلاعات حساب کاربری و رمز عبور خود را بروزرسانی کنید."
+  },
+  "editProfileInfo": {
+    "en": "Edit Profile Information",
+    "fa": "ویرایش اطلاعات پروفایل"
+  },
+  "phoneNumber": {
+    "en": "Phone Number",
+    "fa": "شماره تماس"
+  },
+  "accountInfo": {
+    "en": "Account Information",
+    "fa": "اطلاعات حساب کاربری"
+  },
+  "username": {
+    "en": "Username",
+    "fa": "نام کاربری"
+  },
+  "email": {
+    "en": "Email",
+    "fa": "ایمیل"
+  },
+  "countryCode": {
+    "en": "Country Code",
+    "fa": "کد کشور"
+  },
+  "phone": {
+    "en": "Phone",
+    "fa": "شماره تماس"
+  },
+  "saving": {
+    "en": "Saving...",
+    "fa": "در حال ذخیره..."
+  },
+  "saveChanges": {
+    "en": "Save Changes",
+    "fa": "ذخیره تغییرات"
+  },
+  "changePassword": {
+    "en": "Change Password",
+    "fa": "تغییر رمز عبور"
+  },
+  "currentPassword": {
+    "en": "Current Password",
+    "fa": "رمز عبور فعلی"
+  },
+  "newPassword": {
+    "en": "New Password",
+    "fa": "رمز عبور جدید"
+  },
+  "confirmNewPassword": {
+    "en": "Confirm New Password",
+    "fa": "تکرار رمز عبور جدید"
+  },
+  "updating": {
+    "en": "Updating...",
+    "fa": "در حال تغییر..."
+  },
+  "updatePassword": {
+    "en": "Update Password",
+    "fa": "تغییر رمز عبور"
+  },
+  "domainLabel": {
+    "en": "Domain",
+    "fa": "نام دامنه"
+  },
+  "dnsStatusLabel": {
+    "en": "DNS Status",
+    "fa": "وضعیت DNS"
+  },
+  "recordType": {
+    "en": "Type",
+    "fa": "نوع رکورد"
+  },
+  "recordName": {
+    "en": "Name",
+    "fa": "نام رکورد"
+  },
+  "recordPurpose": {
+    "en": "Purpose",
+    "fa": "کاربرد"
+  },
+  "domainAndDnsCreated": {
+    "en": "Domain and DNS records created.",
+    "fa": "دامنه جدید و رکوردهای DNS آن ایجاد شد."
+  },
+  "labeledValueCopied": {
+    "en": "{{label}} copied.",
+    "fa": "{{label}} کپی شد."
+  },
+  "valueCopied": {
+    "en": "Copied.",
+    "fa": "مقدار کپی شد."
+  },
+  "adminPermitGranted": {
+    "en": "Admin permit granted for {{domain}}.",
+    "fa": "مجوز دامنه {{domain}} تایید شد."
+  },
+  "adminPermitRevoked": {
+    "en": "Admin permit revoked for {{domain}}.",
+    "fa": "مجوز دامنه {{domain}} لغو شد."
+  },
+  "dnsCheckCompleted": {
+    "en": "DNS check completed for {{domain}}: {{verified}}/{{total}} records verified.",
+    "fa": "بررسی DNS دامنه {{domain}} انجام شد: {{verified}} از {{total}} رکورد تایید شد."
+  },
+  "dnsRecordsExported": {
+    "en": "DNS records exported.",
+    "fa": "فایل متنی رکوردهای DNS دانلود شد."
+  },
+  "dnsRecordsExportedAs": {
+    "en": "DNS records exported for {{format}}.",
+    "fa": "فایل DNS با فرمت {{format}} دانلود شد."
+  },
+  "managedDomainsTitle": {
+    "en": "Managed Domains & DNS Records",
+    "fa": "مدیریت دامنه‌ها و رکوردهای DNS"
+  },
+  "managedDomainsSubtitle": {
+    "en": "Inspect registered system domains, SSL/DKIM status, and per-domain DNS records",
+    "fa": "مشاهده دامنه‌های ثبت‌شده سیستم، وضعیت SSL/DKIM و رکوردهای DNS هر دامنه"
+  },
+  "loading": {
+    "en": "Loading...",
+    "fa": "در حال بارگذاری..."
+  },
+  "addNewDomain": {
+    "en": "Add New Domain",
+    "fa": "افزودن دامنه جدید"
+  },
+  "domainInputPlaceholder": {
+    "en": "e.g. mail.example.com",
+    "fa": "مثلاً mail.example.com"
+  },
+  "creating": {
+    "en": "Creating...",
+    "fa": "در حال ثبت..."
+  },
+  "addDomain": {
+    "en": "Add Domain",
+    "fa": "ثبت دامنه"
+  },
+  "domainsList": {
+    "en": "Domains",
+    "fa": "لیست دامنه‌ها"
+  },
+  "filter": {
+    "en": "Filter",
+    "fa": "فیلتر"
+  },
+  "domain": {
+    "en": "Domain",
+    "fa": "دامنه"
+  },
+  "adminPermit": {
+    "en": "Admin Permit",
+    "fa": "مجوز ادمین"
+  },
+  "actions": {
+    "en": "Actions",
+    "fa": "عملیات"
+  },
+  "noManagedDomains": {
+    "en": "No managed domains found yet. Connect a domain from Settings -> DNS & Domain.",
+    "fa": "هنوز دامنه‌ای ثبت نشده است. می‌توانید از بخش تنظیمات -> دامنه و DNS دامنه پنل را متصل کنید."
+  },
+  "permitted": {
+    "en": "Permitted",
+    "fa": "تایید شده"
+  },
+  "pendingApprove": {
+    "en": "Pending (Approve)",
+    "fa": "تایید نشده (کلیک برای تایید)"
+  },
+  "pendingStatus": {
+    "en": "Pending",
+    "fa": "در انتظار تایید"
+  },
+  "verifyDns": {
+    "en": "Verify DNS",
+    "fa": "بررسی DNS"
+  },
+  "dnsRecords": {
+    "en": "DNS Records",
+    "fa": "رکوردهای DNS"
+  },
+  "dnsRecordsFor": {
+    "en": "DNS Records for:",
+    "fa": "رکوردهای DNS دامنه:"
+  },
+  "lastChecked": {
+    "en": "Last checked:",
+    "fa": "آخرین بررسی:"
+  },
+  "loadingRecords": {
+    "en": "Loading records...",
+    "fa": "در حال دریافت رکوردها..."
+  },
+  "exportTxt": {
+    "en": "Export TXT",
+    "fa": "خروجی متنی (Export)"
+  },
+  "exportDns": {
+    "en": "Export DNS",
+    "fa": "خروجی DNS"
+  },
+  "exportPlainText": {
+    "en": "Plain Text (.txt)",
+    "fa": "متن ساده (Plain Text)"
+  },
+  "exportCloudflare": {
+    "en": "Cloudflare (BIND Zone)",
+    "fa": "کلودفلر (Cloudflare BIND)"
+  },
+  "exportArvanCloud": {
+    "en": "ArvanCloud (BIND Zone)",
+    "fa": "آروان‌کلود (ArvanCloud BIND)"
+  },
+  "emailAddress": {
+    "en": "Email",
+    "fa": "آدرس ایمیل"
+  },
+  "mailboxCreated": {
+    "en": "Mail account {{email}} created.",
+    "fa": "اکانت ایمیل {{email}} ساخته شد."
+  },
+  "mailboxStatusUpdated": {
+    "en": "Status updated to {{status}}.",
+    "fa": "وضعیت {{email}} به {{status}} تغییر یافت."
+  },
+  "mailboxDeleted": {
+    "en": "Mail account {{email}} deleted.",
+    "fa": "اکانت {{email}} حذف شد."
+  },
+  "mailboxPasswordUpdated": {
+    "en": "Mailbox password updated.",
+    "fa": "رمز عبور اکانت ایمیل تغییر یافت."
+  },
+  "mailAccountsTitle": {
+    "en": "Mail Accounts (Mailboxes)",
+    "fa": "اکانت‌های ایمیل (Mailboxes)"
+  },
+  "mailAccountsSubtitle": {
+    "en": "Create and manage Send + Receive mailboxes on verified, admin-permitted domains",
+    "fa": "ساخت و مدیریت صندوق‌های ایمیل (SMTP / IMAP / POP3) روی دامنه‌های تاییدشده"
+  },
+  "noEligibleDomainsForMailbox": {
+    "en": "To create a mail account, you need at least one domain with verified DNS records and admin permit.",
+    "fa": "برای ساخت اکانت ایمیل، ابتدا باید حداقل یک دامنه با وضعیت DNS تاییدشده (verified) و مجوز ادمین (adminPermit) داشته باشید."
+  },
+  "createMailboxTitle": {
+    "en": "Create New Mail Account",
+    "fa": "ایجاد اکانت ایمیل جدید"
+  },
+  "verifiedDomain": {
+    "en": "Verified Domain",
+    "fa": "دامنه تاییدشده"
+  },
+  "localPart": {
+    "en": "Local Part",
+    "fa": "نام کاربری ایمیل"
+  },
+  "displayNameOptional": {
+    "en": "Display Name (Optional)",
+    "fa": "نام نمایشی (اختیاری)"
+  },
+  "displayNamePlaceholder": {
+    "en": "e.g. Support Team",
+    "fa": "مثلاً پشتیبانی"
+  },
+  "password": {
+    "en": "Password",
+    "fa": "رمز عبور"
+  },
+  "atLeast6Chars": {
+    "en": "At least 6 characters",
+    "fa": "حداقل ۶ کاراکتر"
+  },
+  "quotaMb": {
+    "en": "Quota (MB)",
+    "fa": "سهمیه صندوق (MB)"
+  },
+  "dailySendLimit": {
+    "en": "Daily Send Limit",
+    "fa": "سقف ارسال روزانه"
+  },
+  "createMailbox": {
+    "en": "Create Mailbox",
+    "fa": "ساخت اکانت ایمیل"
+  },
+  "mailboxesList": {
+    "en": "Mailboxes",
+    "fa": "لیست اکانت‌های ایمیل"
+  },
+  "displayName": {
+    "en": "Display Name",
+    "fa": "نام نمایشی"
+  },
+  "quotaDaily": {
+    "en": "Quota / Daily",
+    "fa": "سهمیه / سقف روزانه"
+  },
+  "noMailboxesFound": {
+    "en": "No mail accounts found yet.",
+    "fa": "هنوز اکانت ایمیلی ساخته نشده است."
+  },
+  "connection": {
+    "en": "Connection",
+    "fa": "اطلاعات اتصال"
+  },
+  "passwordShort": {
+    "en": "Password",
+    "fa": "رمز"
+  },
+  "clientConnectionSettings": {
+    "en": "Client Connection Settings:",
+    "fa": "تنظیمات اتصال کلاینت ایمیل:"
+  },
+  "changeMailboxPassword": {
+    "en": "Change Mailbox Password",
+    "fa": "تغییر رمز عبور ایمیل"
+  },
+  "newPasswordMin6": {
+    "en": "New password (min 6 chars)",
+    "fa": "رمز عبور جدید (حداقل ۶ کاراکتر)"
+  },
+  "cancel": {
+    "en": "Cancel",
+    "fa": "انصراف"
+  },
+  "savePassword": {
+    "en": "Save Password",
+    "fa": "ذخیره رمز عبور"
+  },
+  "emailDispatched": {
+    "en": "Email dispatched to {{to}} ({{status}}).",
+    "fa": "ایمیل به {{to}} ارسال/ثبت شد ({{status}})."
+  },
+  "sendEmailTitle": {
+    "en": "Send Email (HTTP API) & Logs",
+    "fa": "ارسال ایمیل (HTTP API) و لاگ‌ها"
+  },
+  "sendEmailSubtitle": {
+    "en": "Dispatch DKIM-signed emails from your mailboxes and inspect outbound mail logs",
+    "fa": "ارسال ایمیل امضاشده با DKIM از طریق اکانت‌های ایمیل ساخته‌شده و مشاهده گزارش ارسال"
+  },
+  "noActiveMailboxForSend": {
+    "en": "Create at least one active mail account in Mailboxes before sending emails.",
+    "fa": "برای ارسال ایمیل، ابتدا باید حداقل یک اکانت ایمیل فعال در بخش «اکانت‌های ایمیل» بسازید."
+  },
+  "fromMailbox": {
+    "en": "From Mailbox",
+    "fa": "از اکانت ایمیل"
+  },
+  "toEmail": {
+    "en": "To Email",
+    "fa": "ایمیل گیرنده"
+  },
+  "subjectLabel": {
+    "en": "Subject",
+    "fa": "موضوع (Subject)"
+  },
+  "subjectPlaceholder": {
+    "en": "Email subject...",
+    "fa": "موضوع ایمیل..."
+  },
+  "optional": {
+    "en": "Optional",
+    "fa": "اختیاری"
+  },
+  "sending": {
+    "en": "Sending...",
+    "fa": "در حال ارسال..."
+  },
+  "sendEmail": {
+    "en": "Send Email",
+    "fa": "ارسال ایمیل"
+  },
+  "signedRfc822Output": {
+    "en": "Signed RFC822 Output (DKIM)",
+    "fa": "خروجی RFC822 امضاشده (DKIM)"
+  },
+  "outboundMailLogs": {
+    "en": "Outbound Mail Logs",
+    "fa": "لاگ ارسال ایمیل‌ها"
+  },
+  "smtpResponse": {
+    "en": "SMTP Response",
+    "fa": "پاسخ SMTP"
+  },
+  "noMailLogsYet": {
+    "en": "No mail logs found yet.",
+    "fa": "هنوز ایمیلی ارسال نشده است."
+  },
+  "usernameFilterLabel": {
+    "en": "Username",
+    "fa": "نام کاربری (username)"
+  },
+  "emailFilterLabel": {
+    "en": "Email",
+    "fa": "ایمیل (email)"
+  },
+  "phoneFilterLabel": {
+    "en": "Phone",
+    "fa": "شماره تماس (phone)"
+  },
+  "displayTitle": {
+    "en": "Display Title",
+    "fa": "عنوان نمایشی"
+  },
+  "roleKeyFilterLabel": {
+    "en": "Key",
+    "fa": "کلید (Key)"
+  },
+  "userCreated": {
+    "en": "User created successfully.",
+    "fa": "کاربر جدید ایجاد شد."
+  },
+  "userStatusUpdated": {
+    "en": "User status set to {{status}}.",
+    "fa": "وضعیت کاربر بروزرسانی شد."
+  },
+  "userDeleted": {
+    "en": "User deleted.",
+    "fa": "کاربر حذف شد."
+  },
+  "userPasswordUpdated": {
+    "en": "User password updated.",
+    "fa": "رمز عبور کاربر با موفقیت تغییر یافت."
+  },
+  "userAccessUpdated": {
+    "en": "User access updated.",
+    "fa": "نقش‌ها و دسترسی‌های کاربر ذخیره شد."
+  },
+  "roleCreated": {
+    "en": "Role created successfully.",
+    "fa": "نقش جدید ایجاد شد."
+  },
+  "roleUpdated": {
+    "en": "Role updated.",
+    "fa": "نقش بروزرسانی شد."
+  },
+  "roleDeleted": {
+    "en": "Role deleted.",
+    "fa": "نقش حذف شد."
+  },
+  "rolePermissionsUpdated": {
+    "en": "Role permissions updated.",
+    "fa": "دسترسی‌های نقش ذخیره شد."
+  },
+  "agsUsersTitle": {
+    "en": "AGS Users Management",
+    "fa": "مدیریت کاربران (AGS)"
+  },
+  "agsRolesTitle": {
+    "en": "AGS Roles Management",
+    "fa": "مدیریت نقش‌ها (AGS)"
+  },
+  "agsPermissionsTitle": {
+    "en": "AGS Permissions & Access Granting",
+    "fa": "مدیریت دسترسی‌ها و مجوزها (AGS)"
+  },
+  "agsSubtitle": {
+    "en": "Manage users, roles, and role-based or direct permissions",
+    "fa": "تعریف کاربران، نقش‌های کاربری و اعطای دسترسی‌های مستقیم یا مبتنی بر نقش"
+  },
+  "syncing": {
+    "en": "Syncing...",
+    "fa": "در حال همگام‌سازی..."
+  },
+  "createNewUser": {
+    "en": "Create New User",
+    "fa": "ایجاد کاربر جدید"
+  },
+  "passwordMin6Placeholder": {
+    "en": "Password (min 6 chars)",
+    "fa": "رمز عبور (حداقل ۶ کاراکتر)"
+  },
+  "activeOption": {
+    "en": "Active",
+    "fa": "فعال (active)"
+  },
+  "inactiveOption": {
+    "en": "Inactive",
+    "fa": "غیرفعال (inactive)"
+  },
+  "initialRoles": {
+    "en": "Initial roles:",
+    "fa": "نقش‌های اولیه:"
+  },
+  "createUser": {
+    "en": "Create User",
+    "fa": "ثبت کاربر"
+  },
+  "usersList": {
+    "en": "Users",
+    "fa": "لیست کاربران"
+  },
+  "roles": {
+    "en": "Roles",
+    "fa": "نقش‌ها"
+  },
+  "noUsersFound": {
+    "en": "No users found.",
+    "fa": "کاربری یافت نشد."
+  },
+  "access": {
+    "en": "Access",
+    "fa": "نقش و دسترسی"
+  },
+  "configureAccessFor": {
+    "en": "Configure Access for:",
+    "fa": "تنظیم نقش و دسترسی کاربر:"
+  },
+  "roleInheritanceHint": {
+    "en": "Role permissions are inherited automatically; direct permissions are granted in addition to roles.",
+    "fa": "دسترسی‌های نقش‌ها به صورت خودکار به ارث می‌رسند؛ دسترسی‌های مستقیم علاوه بر نقش‌ها اعمال می‌شوند."
+  },
+  "saveUserAccess": {
+    "en": "Save User Access",
+    "fa": "ذخیره دسترسی‌ها"
+  },
+  "createNewRole": {
+    "en": "Create New Role",
+    "fa": "ایجاد نقش جدید"
+  },
+  "roleDisplayTitlePlaceholder": {
+    "en": "Role display title",
+    "fa": "عنوان نمایشی نقش"
+  },
+  "roleKeyPlaceholder": {
+    "en": "Role key (e.g. operator)",
+    "fa": "کلید نقش (مثلاً operator)"
+  },
+  "createRole": {
+    "en": "Create Role",
+    "fa": "افزودن نقش"
+  },
+  "rolesList": {
+    "en": "Roles",
+    "fa": "لیست نقش‌ها"
+  },
+  "title": {
+    "en": "Title",
+    "fa": "عنوان نمایشی"
+  },
+  "key": {
+    "en": "Key",
+    "fa": "کلید"
+  },
+  "noRolesFound": {
+    "en": "No roles found.",
+    "fa": "نقشی یافت نشد."
+  },
+  "save": {
+    "en": "Save",
+    "fa": "ذخیره"
+  },
+  "permissions": {
+    "en": "Permissions",
+    "fa": "ویرایش دسترسی‌ها"
+  },
+  "edit": {
+    "en": "Edit",
+    "fa": "ویرایش"
+  },
+  "permissionsForRole": {
+    "en": "Permissions for Role:",
+    "fa": "دسترسی‌های نقش:"
+  },
+  "saveRolePermissions": {
+    "en": "Save Role Permissions",
+    "fa": "ذخیره دسترسی‌های نقش"
+  },
+  "grantToRole": {
+    "en": "Grant to Role",
+    "fa": "دسترسی‌دهی به نقش"
+  },
+  "grantToUser": {
+    "en": "Grant to User",
+    "fa": "دسترسی‌دهی مستقیم به کاربر"
+  },
+  "searchPermissions": {
+    "en": "Search permissions...",
+    "fa": "جستجوی دسترسی..."
+  },
+  "changeUserPassword": {
+    "en": "Change User Password",
+    "fa": "تغییر رمز عبور کاربر"
+  },
+  "userLabel": {
+    "en": "User:",
+    "fa": "کاربر:"
+  },
+  "repeatPassword": {
+    "en": "Repeat password",
+    "fa": "تکرار رمز عبور"
+  },
+  "deselectAll": {
+    "en": "Deselect all",
+    "fa": "لغو همه"
+  },
+  "selectAll": {
+    "en": "Select all",
+    "fa": "انتخاب همه"
+  },
+  "viaRole": {
+    "en": "via role",
+    "fa": "از نقش"
+  }
+}

@@ -187,6 +187,50 @@ impl DnsInspector for SystemDnsInspector {
             can_switch_to_domain,
         }
     }
+
+    async fn query_records(&self, name: &str, record_type: &str) -> Vec<String> {
+        for resolver in dns_verify_resolvers(
+            std::env::var("DNS_VERIFY_RESOLVER").ok().as_deref(),
+        ) {
+            if let Some(raw) = Self::run_dig(&[&resolver, name, record_type]).await {
+                let parsed = parse_dig_lines(&raw);
+                if !parsed.is_empty() {
+                    return parsed;
+                }
+            }
+        }
+
+        let Some(raw) = Self::run_dig(&[name, record_type]).await else {
+            return Vec::new();
+        };
+        parse_dig_lines(&raw)
+    }
+}
+
+fn dns_verify_resolvers(custom_resolver: Option<&str>) -> Vec<String> {
+    let mut resolvers = Vec::new();
+    if let Some(custom) = custom_resolver.map(str::trim).filter(|s| !s.is_empty()) {
+        let formatted = if custom.starts_with('@') {
+            custom.to_string()
+        } else {
+            format!("@{custom}")
+        };
+        resolvers.push(formatted);
+    }
+    for fallback in ["@1.1.1.1", "@8.8.8.8"] {
+        if !resolvers.iter().any(|r| r == fallback) {
+            resolvers.push(fallback.to_string());
+        }
+    }
+    resolvers
+}
+
+fn parse_dig_lines(raw: &str) -> Vec<String> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 async fn futures_join_all<F, T>(futs: Vec<F>) -> Vec<T>
@@ -205,4 +249,41 @@ where
         }
     }
     results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dns_verify_resolvers, parse_dig_lines};
+
+    #[test]
+    fn parse_dig_lines_trims_and_skips_empty_lines() {
+        let raw = "  10 mail.example.com. \n\n  \"v=spf1 mx ~all\"  \n  ";
+        assert_eq!(
+            parse_dig_lines(raw),
+            vec![
+                "10 mail.example.com.".to_string(),
+                "\"v=spf1 mx ~all\"".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn dns_verify_resolvers_prepends_custom_without_duplicates() {
+        assert_eq!(
+            dns_verify_resolvers(None),
+            vec!["@1.1.1.1".to_string(), "@8.8.8.8".to_string()]
+        );
+        assert_eq!(
+            dns_verify_resolvers(Some("9.9.9.9")),
+            vec![
+                "@9.9.9.9".to_string(),
+                "@1.1.1.1".to_string(),
+                "@8.8.8.8".to_string()
+            ]
+        );
+        assert_eq!(
+            dns_verify_resolvers(Some("@1.1.1.1")),
+            vec!["@1.1.1.1".to_string(), "@8.8.8.8".to_string()]
+        );
+    }
 }
