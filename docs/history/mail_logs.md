@@ -8,3 +8,13 @@
   - **کاربردی:** ایجاد `MailSendService` برای بررسی فعال‌بودن اکانت ایمیل، تاییدشدن دامنه (`admin_permit` + `verified`)، کنترل `daily_send_limit`، ساخت MIME، امضای DKIM و ذخیره لاگ.
   - **API:** ثبت ۵ اندپوینت در `controllers/mail_send.rs` زیر سرویس `mail` (`/api/v1/mail/send`, `/api/v1/mail/logs*` و نسخه Self-Service `/api/v1/my-mail/send`, `/api/v1/my-mail/logs`).
   - **فرانت‌اند:** ایجاد `MailSendPanel.tsx` با فرم ارسال، نمایش خروجی RFC822 امضاشده و جدول لاگ ارسال در هر دو پنل مدیریت و کاربری.
+
+---
+
+## 📅 2026-12-02 — پیاده‌سازی ارسال واقعی SMTP (Stalwart Relay + Direct-MX) با `lettre`
+- **درخواست:** تکمیل `DryRunOrSmtpTransport` برای ارسال واقعی ایمیل به اینترنت از طریق اتصال SMTP به Stalwart (یا Direct-MX).
+- **تغییرات:**
+  - افزودن `lettre` (`tokio1-rustls-tls`, `smtp-transport`) به `backend/Cargo.toml` و `smtpilot-infrastructure`.
+  - پیاده‌سازی حالت‌های `DryRun`، `Relay` و `DirectMx` در `smtpilot-infrastructure/src/transport.rs` با پشتیبانی از `SmtpTlsMode` (`None`, `Opportunistic`, `StartTls`, `Tls`)، احراز هویت `Credentials`، خواندن تنظیمات زنده از `SettingRepository`، استعلام MX از `DnsInspector` و ثبت خطاهای SMTP در `mail_logs` به‌صورت `failed` همراه با پیام پاسخ سرور.
+  - افزودن سرویس `stalwart` (`stalwartlabs/mail-server:latest`) به `docker-compose.yml` و باز کردن پورت‌های `465, 993, 995` در `scripts/install.sh`.
+  - افزودن ۵ تست واحد (از جمله تست اتصال واقعی TCP SMTP با `tokio::net::TcpListener`) در `transport.rs`.

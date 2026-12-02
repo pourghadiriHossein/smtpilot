@@ -32,6 +32,13 @@ services:
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       DELIVERY_MODE: ${DELIVERY_MODE:-dry_run}
+      SMTP_RELAY_HOST: ${SMTP_RELAY_HOST:-stalwart}
+      SMTP_RELAY_PORT: ${SMTP_RELAY_PORT:-587}
+      SMTP_RELAY_TLS: ${SMTP_RELAY_TLS:-opportunistic}
+      SMTP_RELAY_USER: ${SMTP_RELAY_USER:-}
+      SMTP_RELAY_PASS: ${SMTP_RELAY_PASS:-}
+      SMTP_TIMEOUT_SECS: ${SMTP_TIMEOUT_SECS:-20}
+      SMTP_RELAY_DANGEROUS_ACCEPT_INVALID_CERTS: ${SMTP_RELAY_DANGEROUS_ACCEPT_INVALID_CERTS:-false}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@smtpilot.local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@123456}
       WATCHDOG_INTERVAL_SECS: ${WATCHDOG_INTERVAL_SECS:-3600}
@@ -49,5 +56,20 @@ services:
     ports:
       - "${FRONTEND_PORT:-8088}:80"
 
+  stalwart:
+    image: stalwartlabs/mail-server:latest
+    container_name: smtpilot-stalwart
+    restart: unless-stopped
+    ports:
+      - "25:25"
+      - "465:465"
+      - "587:587"
+      - "993:993"
+      - "995:995"
+      - "127.0.0.1:${STALWART_ADMIN_PORT:-8089}:8080"
+    volumes:
+      - smtpilot_stalwart_data:/opt/stalwart-mail
+
 volumes:
   smtpilot_pg_data:
+  smtpilot_stalwart_data:

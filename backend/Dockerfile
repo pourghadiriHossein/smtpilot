@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /app/target/release/smtpilot-api /usr/local/bin/smtpilot-api
+COPY registries ./registries
 ENV HTTP_HOST=0.0.0.0
 ENV HTTP_PORT=8080
 EXPOSE 8080

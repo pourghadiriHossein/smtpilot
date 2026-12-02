@@ -57,6 +57,10 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Real SMTP Delivery Engine (`lettre` Relay to Stalwart + Direct-MX) (2026-12-02)**:
+  - Replaced stubbed `DryRunOrSmtpTransport` in `smtpilot-infrastructure/src/transport.rs` with async `lettre` (`tokio1-rustls-tls` + `smtp-transport`) supporting `dry_run`, `relay` (Stalwart SMTP submission with `Opportunistic`/`StartTls`/`Tls`/`None` + `Credentials`), and `direct_mx` (MX lookup via `DnsInspector::query_records` + priority-sorted delivery on port `25`).
+  - Wired `DryRunOrSmtpTransport::from_env_with_deps(repos.settings.clone(), dns)` in `AppState::build_from_env()` so runtime DB `settings` (`mail.delivery_mode`, `mail.smtp_relay_host`, `mail.smtp_relay_port`, `mail.smtp_relay_tls`, `mail.smtp_relay_user`, `mail.smtp_relay_pass` with `isSecret: true`) override/complement `.env` defaults without restart.
+  - Added `stalwart` (`stalwartlabs/mail-server:latest`) to `docker-compose.yml`, copied `backend/registries` into `backend/Dockerfile`, updated `.env.example`, and opened `465/993/995` in `scripts/install.sh`.
 - **Mobile Card Views for All Data Tables (`MobileDataCard` & `MobileDataRow`) (2026-12-01)**:
   - Added reusable `MobileDataCard` and `MobileDataRow` primitives in `frontend/src/components/UiFeedback.tsx` and converted all 10 data tables across `ManagedDomainsPanel.tsx`, `MailAccountsPanel.tsx`, `MailSendPanel.tsx`, `AgsPanel.tsx`, `AdminDashboard.tsx`, `UserDashboard.tsx`, and `SettingsPanel.tsx` to render stacked cards on mobile (`md:hidden`) and full tables on desktop (`hidden md:block`).
 - **Collapsible Sticky Sidebar, Mobile Drawer & Settings DNS Scope Fix (2026-12-01)**:

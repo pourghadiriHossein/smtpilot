@@ -17,4 +17,4 @@ pub use jwt::{Hs256TokenService, JwtTokenAuthenticator};
 pub use mime_dkim::{RsaDkimSigner, StalwartBounceParser, StalwartMimeComposer};
 pub use password_hasher::Argon2PasswordHasher;
 pub use postgres::{PgConnectionConfig, PgStore};
-pub use transport::DryRunOrSmtpTransport;
+pub use transport::{DryRunOrSmtpTransport, SmtpTlsMode, SmtpTransportConfig, TransportMode};

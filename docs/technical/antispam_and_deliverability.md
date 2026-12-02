@@ -16,6 +16,11 @@
 5. **Watchdog زنده ۱۹ بلک‌لیست + Circuit Breaker:**
    - `SystemDnsInspector` رکوردهای `PTR`, `FCrDNS` و ۱۹ لیست سیاه عمومی (`zen.spamhaus.org`, `b.barracudacentral.org`, `bl.spamcop.net`, `dnsbl.justspam.org` و...) را چک می‌کند و در صورت لیست شدن، وضعیت IP به `blacklisted` تغییر یافته و از چرخه ارسال خارج می‌شود.
 
+## ۶. موتور ارسال واقعی SMTP (`DryRunOrSmtpTransport` با `lettre`)
+- **`dry_run` (پیش‌فرض):** شبیه‌سازی ارسال بدون باز کردن سوکت شبکه؛ مناسب توسعه لوکال.
+- **`relay` (اتصال به Stalwart Mail Server یا هر SMTP Relay):** ارسال پیام خام امضاشده با DKIM (`send_raw`) از طریق `AsyncSmtpTransport<Tokio1Executor>` با پشتیبانی از `Opportunistic`، `StartTls`، `Tls` (SMTPS)، `None` و احراز هویت `Credentials`. تنظیمات هم از `.env` (`DELIVERY_MODE`, `SMTP_RELAY_*`) و هم به‌صورت زنده از جدول `settings` (`mail.delivery_mode`, `mail.smtp_relay_*`) خوانده می‌شوند.
+- **`direct_mx`:** استعلام رکوردهای `MX` دامنه گیرنده از طریق `DnsInspector`، مرتب‌سازی بر اساس اولویت و تلاش ارسال مستقیم روی پورت `25` با `STARTTLS` اختیاری.
+
 ## نتیجه بررسی عملی رنج `46.209.12.18` تا `46.209.12.30` (تاریخ ۱۴۰۵/۰۹/۰۴)
 - **ASN:** `AS42337` (Respina Networks) — ثبت‌شده در RIPE با توضیح `PPPOE customers in Sari`.
 - **۱۱ آدرس پاک در ۱۹ DNSBL:** `.18` تا `.24` و `.27` تا `.30` (بدون PTR).

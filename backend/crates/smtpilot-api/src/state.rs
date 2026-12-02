@@ -229,11 +229,15 @@ impl AppState {
 
         let repos = Repositories::from_store(Arc::new(store));
         let token_service: Arc<dyn TokenService> = Arc::new(Hs256TokenService::from_env());
+        let dns: Arc<dyn DnsInspector> = Arc::new(SystemDnsInspector);
         let adapters = Adapters {
-            dns: Arc::new(SystemDnsInspector),
+            dns: dns.clone(),
             dkim: Arc::new(RsaDkimSigner),
             composer: Arc::new(StalwartMimeComposer),
-            transport: Arc::new(DryRunOrSmtpTransport::from_env()),
+            transport: Arc::new(DryRunOrSmtpTransport::from_env_with_deps(
+                repos.settings.clone(),
+                dns,
+            )),
             parser: Arc::new(StalwartBounceParser),
             authenticator: Arc::new(JwtTokenAuthenticator::new(
                 token_service.clone(),

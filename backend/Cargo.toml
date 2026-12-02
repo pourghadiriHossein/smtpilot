@@ -31,6 +31,7 @@ rsa = "0.9"
 sha2 = "0.10"
 base64 = "0.22"
 dotenvy = "0.15"
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport"] }
 rand = "0.8"
 regex = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "macros", "migrate"] }

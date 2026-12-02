@@ -101,7 +101,10 @@ configure_firewall() {
     run_cmd "ufw allow 80/tcp"
     run_cmd "ufw allow 443/tcp"
     run_cmd "ufw allow 25/tcp"
+    run_cmd "ufw allow 465/tcp"
     run_cmd "ufw allow 587/tcp"
+    run_cmd "ufw allow 993/tcp"
+    run_cmd "ufw allow 995/tcp"
     run_cmd "ufw allow ${PORT}/tcp"
   fi
 }
