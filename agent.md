@@ -57,6 +57,10 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Static Root Asset Serving (`favicon.svg`) Fix (`smtpilot-api/src/lib.rs`) (2026-12-02)**:
+  - Replaced `nest_service("/assets", ...)` + `fallback(serve_ssr_index_html)` with `ServeDir::new(dist_dir).append_index_html_on_directories(false).fallback(get(serve_ssr_index_html).with_state(state.clone()))` via `fallback_service(...)` so root static assets (`/favicon.svg`, `/assets/*`) are served with their real MIME types while `/` and SPA routes still receive SSR SEO meta injection.
+- **RFC 6376 `c=relaxed/relaxed` DKIM Canonicalization Fix (2026-12-02)**:
+  - Updated `RsaDkimSigner::sign_message` in `smtpilot-infrastructure/src/mime_dkim.rs` with strict RFC 6376 `relaxed` header/body canonicalization (`canonicalize_body_relaxed`, `parse_raw_headers`, `canonicalize_header_relaxed`), header unfolding, bottom-up header selection matching `h=`, and signing of the `DKIM-Signature` header stub without trailing CRLF, verified by `dkim_signature_passes_rfc6376_relaxed_verification`.
 - **Real SMTP Delivery Engine (`lettre` Relay to Stalwart + Direct-MX) (2026-12-02)**:
   - Replaced stubbed `DryRunOrSmtpTransport` in `smtpilot-infrastructure/src/transport.rs` with async `lettre` (`tokio1-rustls-tls` + `smtp-transport`) supporting `dry_run`, `relay` (Stalwart SMTP submission with `Opportunistic`/`StartTls`/`Tls`/`None` + `Credentials`), and `direct_mx` (MX lookup via `DnsInspector::query_records` + priority-sorted delivery on port `25`).
   - Wired `DryRunOrSmtpTransport::from_env_with_deps(repos.settings.clone(), dns)` in `AppState::build_from_env()` so runtime DB `settings` (`mail.delivery_mode`, `mail.smtp_relay_host`, `mail.smtp_relay_port`, `mail.smtp_relay_tls`, `mail.smtp_relay_user`, `mail.smtp_relay_pass` with `isSecret: true`) override/complement `.env` defaults without restart.

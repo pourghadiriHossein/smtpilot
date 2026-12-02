@@ -44,11 +44,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/sitemap.xml", get(serve_sitemap_xml));
 
     if let Some(dist_dir) = resolve_frontend_dist_dir() {
-        let assets_dir = dist_dir.join("assets");
-        if assets_dir.exists() {
-            router = router.nest_service("/assets", ServeDir::new(assets_dir));
-        }
-        router = router.fallback(get(serve_ssr_index_html));
+        let spa_fallback = get(serve_ssr_index_html).with_state(state.clone());
+        let static_files = ServeDir::new(dist_dir)
+            .append_index_html_on_directories(false)
+            .fallback(spa_fallback);
+        router = router.fallback_service(static_files);
     }
 
     router

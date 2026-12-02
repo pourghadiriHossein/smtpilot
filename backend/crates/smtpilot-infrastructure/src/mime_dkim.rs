@@ -105,6 +105,86 @@ impl MimeComposer for StalwartMimeComposer {
     }
 }
 
+/// Canonicalize an email body using RFC 6376 section 3.4.4 (`relaxed` body canonicalization).
+fn canonicalize_body_relaxed(body: &str) -> String {
+    let normalized = body.replace("\r\n", "\n");
+    let mut lines: Vec<String> = normalized
+        .split('\n')
+        .map(|line| {
+            let trimmed_end = line.trim_end_matches([' ', '\t']);
+            let mut collapsed = String::with_capacity(trimmed_end.len());
+            let mut in_wsp = false;
+            for ch in trimmed_end.chars() {
+                if ch == ' ' || ch == '\t' {
+                    if !in_wsp {
+                        collapsed.push(' ');
+                        in_wsp = true;
+                    }
+                } else {
+                    collapsed.push(ch);
+                    in_wsp = false;
+                }
+            }
+            collapsed
+        })
+        .collect();
+
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\r\n", lines.join("\r\n"))
+    }
+}
+
+/// Unfold and split raw RFC 5322 headers into `(name, raw_value)` pairs.
+fn parse_raw_headers(headers_part: &str) -> Vec<(String, String)> {
+    let normalized = headers_part.replace("\r\n", "\n");
+    let mut unfolded: Vec<String> = Vec::new();
+    for line in normalized.split('\n') {
+        if line.starts_with(' ') || line.starts_with('\t') {
+            if let Some(last) = unfolded.last_mut() {
+                last.push_str("\r\n");
+                last.push_str(line);
+            }
+        } else if !line.is_empty() {
+            unfolded.push(line.to_string());
+        }
+    }
+
+    unfolded
+        .into_iter()
+        .filter_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            Some((name.to_string(), value.to_string()))
+        })
+        .collect()
+}
+
+/// Canonicalize a single header using RFC 6376 section 3.4.2 (`relaxed` header canonicalization).
+fn canonicalize_header_relaxed(name: &str, value: &str) -> String {
+    let lower_name = name.trim().to_ascii_lowercase();
+    let unfolded = value.replace("\r\n", "").replace('\n', "");
+    let mut collapsed = String::with_capacity(unfolded.len());
+    let mut in_wsp = false;
+    for ch in unfolded.chars() {
+        if ch == ' ' || ch == '\t' {
+            if !in_wsp {
+                collapsed.push(' ');
+                in_wsp = true;
+            }
+        } else {
+            collapsed.push(ch);
+            in_wsp = false;
+        }
+    }
+    let trimmed = collapsed.trim_matches(' ');
+    format!("{}:{}", lower_name, trimmed)
+}
+
 pub struct RsaDkimSigner;
 
 impl DkimSigner for RsaDkimSigner {
@@ -138,32 +218,68 @@ impl DkimSigner for RsaDkimSigner {
         selector: &str,
         private_key_pem: &str,
     ) -> Result<String, AppError> {
-        let normalized = raw_message.replace("\r\n", "\n");
-        let (headers_part, body_part) = normalized
-            .split_once("\n\n")
-            .unwrap_or((&normalized, ""));
+        let (headers_part, body_part) = if let Some((h, b)) = raw_message.split_once("\r\n\r\n") {
+            (h, b)
+        } else if let Some((h, b)) = raw_message.split_once("\n\n") {
+            (h, b)
+        } else {
+            (raw_message, "")
+        };
 
-        let canonical_body = format!("{}\r\n", body_part.replace('\n', "\r\n").trim_end_matches("\r\n"));
+        let canonical_body = canonicalize_body_relaxed(body_part);
         let body_hash = BASE64.encode(Sha256::digest(canonical_body.as_bytes()));
 
+        let parsed_headers = parse_raw_headers(headers_part);
+        let candidate_headers = [
+            "from",
+            "to",
+            "subject",
+            "date",
+            "message-id",
+            "mime-version",
+            "content-type",
+        ];
+
+        let mut used = vec![false; parsed_headers.len()];
+        let mut signed_names: Vec<String> = Vec::new();
+        let mut canonical_headers_block = String::new();
+
+        for target in candidate_headers {
+            if let Some(idx) = (0..parsed_headers.len())
+                .rev()
+                .find(|&i| !used[i] && parsed_headers[i].0.trim().eq_ignore_ascii_case(target))
+            {
+                used[idx] = true;
+                signed_names.push(target.to_string());
+                canonical_headers_block.push_str(&canonicalize_header_relaxed(
+                    &parsed_headers[idx].0,
+                    &parsed_headers[idx].1,
+                ));
+                canonical_headers_block.push_str("\r\n");
+            }
+        }
+
+        let h_tag = signed_names.join(":");
         let timestamp = chrono::Utc::now().timestamp();
-        let dkim_header_stub = format!(
-            "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d={}; s={}; t={}; h=from:to:subject:date:message-id; bh={}; b=",
-            domain, selector, timestamp, body_hash
+        let dkim_header_value = format!(
+            "v=1; a=rsa-sha256; c=relaxed/relaxed; d={}; s={}; t={}; h={}; bh={}; b=",
+            domain, selector, timestamp, h_tag, body_hash
         );
 
         let private_key = RsaPrivateKey::from_pkcs8_pem(private_key_pem)
             .map_err(|e| AppError::Internal(format!("Invalid DKIM private key: {}", e)))?;
         let signing_key = SigningKey::<Sha256>::new(private_key);
 
-        let data_to_sign = format!("{}\r\n{}", headers_part.replace('\n', "\r\n"), dkim_header_stub);
+        let dkim_canonical = canonicalize_header_relaxed("DKIM-Signature", &dkim_header_value);
+        let data_to_sign = format!("{}{}", canonical_headers_block, dkim_canonical);
+
         let mut rng = OsRng;
         let sig = signing_key.sign_with_rng(&mut rng, data_to_sign.as_bytes());
         let b64_sig = BASE64.encode(sig.to_bytes());
 
         Ok(format!(
-            "{}{}\r\n{}",
-            dkim_header_stub,
+            "DKIM-Signature: {}{}\r\n{}",
+            dkim_header_value,
             b64_sig,
             raw_message.trim_start_matches("\r\n")
         ))
@@ -247,5 +363,98 @@ impl StalwartBounceParser {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsa::pkcs1v15::{Signature, VerifyingKey};
+    use rsa::pkcs8::DecodePublicKey;
+    use rsa::signature::Verifier;
+
+    #[test]
+    fn dkim_signature_passes_rfc6376_relaxed_verification() {
+        let signer = RsaDkimSigner;
+        let key_pair = signer.generate_key_pair().unwrap();
+
+        let composer = StalwartMimeComposer;
+        let composed = composer
+            .compose(&MimeComposeInput {
+                from_name: Some("Smart Space Info".to_string()),
+                from_email: "info@smart-space.xyz".to_string(),
+                to_email: "pourghadirihossein@gmail.com".to_string(),
+                subject: "RFC 6376 Verification Test".to_string(),
+                html_body: Some("<p>Hello from <strong>SMTPilot</strong>!</p>".to_string()),
+                text_body: Some("Hello from SMTPilot!".to_string()),
+                unsubscribe_url: Some("https://smart-space.xyz/unsubscribe".to_string()),
+                message_id: "<test-123@smart-space.xyz>".to_string(),
+            })
+            .unwrap();
+
+        let signed = signer
+            .sign_message(
+                &composed.raw_rfc822,
+                "smart-space.xyz",
+                "smtpilot1",
+                &key_pair.private_key_pem,
+            )
+            .unwrap();
+
+        let (headers_part, body_part) = signed.split_once("\r\n\r\n").unwrap();
+        let headers = parse_raw_headers(headers_part);
+        let dkim_val = &headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case("DKIM-Signature"))
+            .unwrap()
+            .1;
+
+        let mut h_tag = "";
+        let mut bh_tag = "";
+        let mut b_tag = "";
+        for part in dkim_val.split(';') {
+            let trimmed = part.trim();
+            if let Some(v) = trimmed.strip_prefix("h=") {
+                h_tag = v;
+            } else if let Some(v) = trimmed.strip_prefix("bh=") {
+                bh_tag = v;
+            } else if let Some(v) = trimmed.strip_prefix("b=") {
+                b_tag = v;
+            }
+        }
+
+        // 1. Verify body hash
+        let expected_bh = BASE64.encode(Sha256::digest(canonicalize_body_relaxed(body_part).as_bytes()));
+        assert_eq!(bh_tag, expected_bh);
+
+        // 2. Verify RSA-SHA256 signature over canonicalized headers + DKIM-Signature (with empty b=)
+        let mut signed_block = String::new();
+        for name in h_tag.split(':') {
+            let (hdr_n, hdr_v) = headers
+                .iter()
+                .rev()
+                .find(|(n, _)| n.trim().eq_ignore_ascii_case(name))
+                .unwrap();
+            signed_block.push_str(&canonicalize_header_relaxed(hdr_n, hdr_v));
+            signed_block.push_str("\r\n");
+        }
+        let dkim_stub = dkim_val.strip_suffix(b_tag).unwrap();
+        signed_block.push_str(&canonicalize_header_relaxed("DKIM-Signature", dkim_stub));
+
+        let pub_b64 = key_pair
+            .public_key_dns_txt
+            .split("p=")
+            .nth(1)
+            .unwrap()
+            .trim();
+        let pub_der = BASE64.decode(pub_b64).unwrap();
+        let pub_key = RsaPublicKey::from_public_key_der(&pub_der).unwrap();
+        let verifying_key = VerifyingKey::<Sha256>::new(pub_key);
+        let sig_bytes = BASE64.decode(b_tag).unwrap();
+        let signature = Signature::try_from(sig_bytes.as_slice()).unwrap();
+
+        verifying_key
+            .verify(signed_block.as_bytes(), &signature)
+            .expect("DKIM signature must verify under RFC 6376 relaxed/relaxed");
     }
 }

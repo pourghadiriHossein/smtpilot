@@ -245,7 +245,9 @@ fn build_envelope(from: &str, to: &str) -> Result<Envelope, AppError> {
 fn build_tls_parameters(host: &str, accept_invalid_certs: bool) -> Result<TlsParameters, String> {
     let mut builder = TlsParameters::builder(host.to_string());
     if accept_invalid_certs {
-        builder = builder.dangerous_accept_invalid_certs(true);
+        builder = builder
+            .dangerous_accept_invalid_certs(true)
+            .dangerous_accept_invalid_hostnames(true);
     }
     builder.build().map_err(|e| format!("TLS setup error: {}", e))
 }

@@ -57,7 +57,7 @@ services:
       - "${FRONTEND_PORT:-8088}:80"
 
   stalwart:
-    image: stalwartlabs/mail-server:latest
+    image: ghcr.io/stalwartlabs/stalwart:latest
     container_name: smtpilot-stalwart
     restart: unless-stopped
     ports:
