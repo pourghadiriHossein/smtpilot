@@ -54,6 +54,10 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Self-Healing Certbot Locks, Nginx 180s Timeouts & In-UI SSL Log Viewer (2026-12-06)**:
+  - Hardened `SystemCertbotManager` (`smtpilot-infrastructure/src/certbot.rs`) with a static `tokio::sync::Mutex<()>`, stale `.certbot.lock` cleanup, `Command::kill_on_drop(true)`, `--keep-until-expiring`, `--preferred-challenges http`, and `/var/log/letsencrypt/letsencrypt.log` tail reporting on failure.
+  - Updated `ServerService::setup_issue_ssl` (`server_service.rs`) and `controllers/server.rs` to return `output` alongside `server` and persist `lastSslLog` in `server.meta`.
+  - Extended `frontend/nginx.conf` and `frontend/docker-entrypoint-ssl.sh` with `180s` API proxy timeouts and a 3s grace delay before `nginx -s reload`, and added a scrollable Certbot log viewer + running hint in `ServerSetupWizard.tsx` (`messages.json`, `api.ts`).
 - **Coolify-Style Single-Command VPS Installer & Auto-HTTPS Wizard Integration (2026-12-06)**:
   - Updated `frontend/nginx.conf`, `frontend/docker-entrypoint-ssl.sh`, and `frontend/Dockerfile` to proxy `/.well-known/acme-challenge/` to `backend:80` and watch `/etc/letsencrypt/live` every 5s to auto-generate `/etc/nginx/conf.d/ssl.conf` (port `443` HTTPS) and reload Nginx immediately after Step 4 SSL issuance in the Web Setup Wizard.
   - Updated `docker-compose.yml` (`frontend` exposes `80:80`, `443:443`, `${FRONTEND_PORT:-8088}:80` and mounts `smtpilot_letsencrypt:/etc/letsencrypt:ro`, while `docker-compose.app-only.yml` keeps `127.0.0.1:8088:80` override).

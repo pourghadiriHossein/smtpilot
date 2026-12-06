@@ -1031,6 +1031,18 @@
     "en": "Issue Certbot SSL & Activate Domain",
     "fa": "دریافت SSL با Certbot و فعال‌سازی دامنه"
   },
+  "wizardSslRunningHint": {
+    "en": "Requesting SSL certificate from Let's Encrypt (HTTP-01 challenge). This may take up to 60 seconds — please do not refresh this page.",
+    "fa": "در حال دریافت گواهی SSL از Let's Encrypt... این مرحله ممکن است تا ۶۰ ثانیه زمان ببرد، لطفاً صفحه را رفرش نکنید."
+  },
+  "wizardSslLogTitle": {
+    "en": "SSL Issuance Log (Certbot)",
+    "fa": "لاگ اجرای Certbot و صدور SSL"
+  },
+  "wizardSslCopyLog": {
+    "en": "Copy Log",
+    "fa": "کپی لاگ"
+  },
   "wizardSslRedirectNotice": {
     "en": "SSL issued! Click below to reopen the panel via your HTTPS domain and sign in again.",
     "fa": "گواهی SSL با موفقیت صادر شد! برای ورود مجدد از طریق دامنه امن HTTPS روی دکمه زیر کلیک کنید."

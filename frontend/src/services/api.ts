@@ -655,7 +655,7 @@ export const api = {
       method: "POST"
     }),
   setupIssueSsl: (payload: { email: string }) =>
-    request<{ server: ServerRecord }>("/server/setup/issue-ssl", {
+    request<{ server: ServerRecord; output?: string }>("/server/setup/issue-ssl", {
       method: "POST",
       body: JSON.stringify(payload)
     }),

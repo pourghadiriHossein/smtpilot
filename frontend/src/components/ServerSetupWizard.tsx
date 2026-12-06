@@ -80,6 +80,8 @@ export function ServerSetupWizard({
   // Step 4: SSL
   const [sslEmail, setSslEmail] = useState("");
   const [sslJustIssued, setSslJustIssued] = useState(false);
+  const [sslLog, setSslLog] = useState<string | null>(null);
+  const [sslLogCopied, setSslLogCopied] = useState(false);
 
   // Step 5: Storage (Local or S3)
   const [storageDisk, setStorageDisk] = useState<"local" | "s3">("local");
@@ -261,16 +263,34 @@ export function ServerSetupWizard({
   const handleIssueSsl = async (e: FormEvent) => {
     e.preventDefault();
     setNotice(null);
+    setSslLog(null);
+    setSslLogCopied(false);
     setBusy(true);
     try {
-      await api.setupIssueSsl({ email: sslEmail.trim() });
+      const res = await api.setupIssueSsl({ email: sslEmail.trim() });
+      if (res.output && res.output.trim().length > 0) {
+        setSslLog(res.output.trim());
+      }
       await refreshStatus();
       setSslJustIssued(true);
       setNotice({ type: "ok", text: tr("wizardSslRedirectNotice") });
     } catch (err) {
-      setNotice({ type: "err", text: (err as Error).message });
+      const msg = (err as Error).message;
+      setNotice({ type: "err", text: msg });
+      setSslLog(msg);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCopySslLog = async () => {
+    if (!sslLog) return;
+    try {
+      await navigator.clipboard.writeText(sslLog);
+      setSslLogCopied(true);
+      window.setTimeout(() => setSslLogCopied(false), 2000);
+    } catch {
+      // ignore clipboard failure
     }
   };
 
@@ -905,6 +925,11 @@ export function ServerSetupWizard({
                   {busy && <ButtonSpinner className="w-4 h-4" />}
                   {tr("issueSslAndRestartBtn")}
                 </button>
+                {busy && (
+                  <p className="text-xs text-amber-600 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+                    {tr("wizardSslRunningHint")}
+                  </p>
+                )}
               </form>
             ) : (
               <div className="space-y-3">
@@ -920,6 +945,28 @@ export function ServerSetupWizard({
                     {tr("reopenOnDomainBtn")}
                   </a>
                 )}
+              </div>
+            )}
+
+            {sslLog && (
+              <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-950 text-slate-100 overflow-hidden">
+                <div className="flex items-center justify-between px-3 py-2 bg-slate-900 border-b border-slate-800 text-xs">
+                  <span className="font-semibold text-slate-300">{tr("wizardSslLogTitle")}</span>
+                  <button
+                    type="button"
+                    onClick={handleCopySslLog}
+                    className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                  >
+                    {sslLogCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {tr("wizardSslCopyLog")}
+                  </button>
+                </div>
+                <pre
+                  dir="ltr"
+                  className="p-3 text-xs font-mono whitespace-pre-wrap break-words max-h-64 overflow-y-auto text-slate-200"
+                >
+                  {sslLog}
+                </pre>
               </div>
             )}
           </div>

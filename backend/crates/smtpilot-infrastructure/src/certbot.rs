@@ -1,10 +1,40 @@
+use std::sync::OnceLock;
+
 use async_trait::async_trait;
 use tokio::process::Command;
+use tokio::sync::Mutex;
 
 use smtpilot_domain::{
     AppError, CertbotInstallResult, CertbotIssueInput, CertbotIssueResult, CertbotManager,
     CertbotStatus,
 };
+
+fn certbot_mutex() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+async fn clear_stale_certbot_locks() {
+    for path in [
+        "/etc/letsencrypt/.certbot.lock",
+        "/var/lib/letsencrypt/.certbot.lock",
+        "/var/log/letsencrypt/.certbot.lock",
+    ] {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+}
+
+async fn read_letsencrypt_log_tail(max_lines: usize) -> Option<String> {
+    let raw = tokio::fs::read_to_string("/var/log/letsencrypt/letsencrypt.log")
+        .await
+        .ok()?;
+    let lines: Vec<&str> = raw.lines().collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let start = lines.len().saturating_sub(max_lines);
+    Some(lines[start..].join("\n"))
+}
 
 pub struct SystemCertbotManager;
 
@@ -95,10 +125,16 @@ impl CertbotManager for SystemCertbotManager {
             ));
         }
 
+        let _guard = certbot_mutex().lock().await;
+        clear_stale_certbot_locks().await;
+
         let mut cmd = Command::new("certbot");
+        cmd.kill_on_drop(true);
         cmd.arg("certonly")
             .arg("--non-interactive")
             .arg("--agree-tos")
+            .arg("--keep-until-expiring")
+            .args(["--preferred-challenges", "http"])
             .args(["--email", &input.email]);
 
         if input.challenge_method.eq_ignore_ascii_case("webroot") {
@@ -134,9 +170,15 @@ impl CertbotManager for SystemCertbotManager {
         .to_string();
 
         if !out.status.success() {
+            let tail = read_letsencrypt_log_tail(30).await;
+            let detailed = match tail {
+                Some(t) if !t.is_empty() => format!("{}\n\n--- letsencrypt.log (tail) ---\n{}", combined, t),
+                _ => combined.clone(),
+            };
+            tracing::error!(domain = %input.domain, error = %detailed, "Certbot certificate issuance failed");
             return Err(AppError::Internal(format!(
                 "Certbot certificate issuance failed: {}",
-                combined
+                detailed
             )));
         }
 

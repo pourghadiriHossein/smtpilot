@@ -61,6 +61,9 @@ server {
     location /api/ {
         proxy_pass http://backend:8080/api/;
         proxy_http_version 1.1;
+        proxy_connect_timeout 30s;
+        proxy_send_timeout 180s;
+        proxy_read_timeout 180s;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
@@ -78,6 +81,8 @@ EOF
     if [ "$has_domains" = "true" ]; then
         mv "$tmp_conf" "$SSL_CONF"
         if nginx -t >/dev/null 2>&1; then
+            # Allow any in-flight HTTP-01 / setup/issue-ssl response to flush before reloading Nginx
+            sleep 3
             nginx -s reload >/dev/null 2>&1 || true
         else
             rm -f "$SSL_CONF"

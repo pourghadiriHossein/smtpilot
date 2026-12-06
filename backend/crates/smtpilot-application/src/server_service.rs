@@ -380,7 +380,7 @@ impl ServerService {
         Ok((server, result))
     }
 
-    pub async fn setup_issue_ssl(&self, dto: SetupSslDto) -> Result<Server, AppError> {
+    pub async fn setup_issue_ssl(&self, dto: SetupSslDto) -> Result<(Server, String), AppError> {
         let server = self.ensure_server_exists().await?;
         let mut steps = parse_steps(&server.meta);
         if !steps.dns_verified {
@@ -389,25 +389,26 @@ impl ServerService {
                 "Verify all DNS records before issuing SSL.",
             ));
         }
-        let server = self.issue_ssl_for_server(server, &dto.email).await?;
-        let mut server = server;
+        let (mut server, output) = self.issue_ssl_for_server(server, &dto.email).await?;
         steps.ssl_issued = true;
         server.enforce_domain_only = true;
         server.meta = set_steps(server.meta, &steps);
         server.updated_at = Utc::now();
-        self.servers.save(server).await
+        let saved = self.servers.save(server).await?;
+        Ok((saved, output))
     }
 
     pub async fn renew_ssl(&self, dto: SetupSslDto) -> Result<Server, AppError> {
         let server = self.ensure_server_exists().await?;
-        self.issue_ssl_for_server(server, &dto.email).await
+        let (saved, _) = self.issue_ssl_for_server(server, &dto.email).await?;
+        Ok(saved)
     }
 
     async fn issue_ssl_for_server(
         &self,
         mut server: Server,
         raw_email: &str,
-    ) -> Result<Server, AppError> {
+    ) -> Result<(Server, String), AppError> {
         let domain = server.domain.clone().ok_or_else(|| {
             AppError::validation_single("domain", "Server domain is not configured.")
         })?;
@@ -429,13 +430,21 @@ impl ServerService {
             })
             .await?;
 
+        let mut meta_obj = server
+            .meta
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        meta_obj.insert("lastSslLog".to_string(), serde_json::json!(res.output));
+        server.meta = serde_json::Value::Object(meta_obj);
         server.ssl_status = ServerSslStatus::Active;
         server.ssl_certbot_email = Some(email);
         server.ssl_privkey_path = Some(res.privkey_path);
         server.ssl_fullchain_path = Some(res.fullchain_path);
         server.ssl_expires_at = res.expires_at;
         server.updated_at = Utc::now();
-        self.servers.save(server).await
+        let saved = self.servers.save(server).await?;
+        Ok((saved, res.output))
     }
 
     pub async fn check_mail_readiness(&self) -> Result<MailReadinessReport, AppError> {

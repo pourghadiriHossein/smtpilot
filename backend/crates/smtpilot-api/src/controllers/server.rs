@@ -95,10 +95,10 @@ pub async fn setup_issue_ssl(
     State(state): State<AppState>,
     Json(dto): Json<SetupSslDto>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
-    let server = state.server.setup_issue_ssl(dto).await?;
+    let (server, output) = state.server.setup_issue_ssl(dto).await?;
     Ok(ok_response(
         "SSL certificate issued via Certbot.",
-        json!({ "server": server }),
+        json!({ "server": server, "output": output }),
     ))
 }
 
