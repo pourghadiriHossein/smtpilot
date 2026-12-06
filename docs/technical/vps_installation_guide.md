@@ -13,6 +13,11 @@
    - `yourdomain.com` (یا `panel.yourdomain.com`) -> `<SERVER_IP>`
    - `mail.yourdomain.com` -> `<SERVER_IP>`
    - *(اگر از Cloudflare استفاده می‌کنید، در زمان صدور SSL تیک Proxy / ابر نارنجی را موقتاً خاموش کنید.)*
+4. **سرورهای با رم کم (`<= 2 GB RAM`) و Swap:** اسکریپت `scripts/install.sh` (در حالت پیش‌فرض `--mode full`) اگر رم سرور ۲ گیگابایت یا کمتر باشد و Swap فعال نباشد، به‌صورت خودکار ۲ گیگابایت `/swapfile` می‌سازد. در صورتی که از `--mode app-only` استفاده می‌کنید یا می‌خواهید قبل از نصب (به‌خصوص هنگام استفاده از `--build`) دستی Swap بسازید، اجرا کنید:
+   ```bash
+   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   ```
 
 ---
 

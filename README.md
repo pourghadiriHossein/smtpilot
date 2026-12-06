@@ -2,8 +2,68 @@
 
 `smtpilot` is a production-oriented, Dockerized Outbound Email Service Provider (ESP) & IP Reputation Management platform built with **Rust** (`Axum`, `mail-builder`, `mail-parser`, `rsa`) and **Vite + React + TypeScript + Tailwind CSS** (bilingual **Persian RTL** / **English LTR**).
 
+---
+
+## Production Installation (Raw Ubuntu / Debian VPS)
+
+`smtpilot` uses a **Coolify-style single-command installation**. You do not need to manually install Nginx or run Certbot on the host.
+
+### 1. External Prerequisites (VPS Provider & DNS)
+1. **Outbound Port 25 Open:** Ensure your VPS provider allows outbound TCP port `25` (`nc -zv -w 5 gmail-smtp-in.l.google.com 25`).
+2. **rDNS / PTR Record:** In your VPS provider panel, set the PTR record of your server IP to your mail hostname (e.g. `mail.yourdomain.com`).
+3. **Initial DNS `A` Records:** Point your panel domain (e.g. `yourdomain.com`) and mail hostname (`mail.yourdomain.com`) to `<SERVER_IP>`. *(If using Cloudflare, temporarily set proxy to DNS-Only during SSL issuance.)*
+4. **Low-RAM Servers (`<= 2 GB RAM`) & Swap:** `scripts/install.sh` (in default `--mode full`) automatically creates a 2 GB `/swapfile` when total RAM is `<= 2200 MB` and no swap is active. If you use `--mode app-only` or want to create swap manually before installing (especially if running `--build`), run:
+   ```bash
+   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   ```
+
+### 2. One-Command Install
+SSH into your raw Ubuntu (22.04/24.04) or Debian (12) VPS and run:
+
+```bash
+sudo apt-get update && sudo apt-get install -y git
+cd /opt
+sudo git clone https://github.com/pourghadiriHossein/smtpilot.git smtpilot
+cd /opt/smtpilot
+sudo bash scripts/install.sh
+```
+> **Note:** If you are testing from the `dev` branch before merging into `main`, run `git checkout dev` before `sudo bash scripts/install.sh`.
+
+#### What `scripts/install.sh` Automates
+- Installs base OS packages (`ca-certificates`, `curl`, `ufw`, `dnsutils`, `openssl`) and creates a 2 GB `/swapfile` on low-RAM servers (`<= 2.2 GB`) if no swap exists.
+- Installs Docker & Docker Compose (skips if already installed; automatically falls back to `docker.io` + `docker-compose-v2` and configures `https://docker.arvancloud.ir` if Docker Hub / `download.docker.com` is unreachable).
+- Detects if a host web server (Nginx/Apache/Caddy) already owns port `80` and automatically switches to `--mode app-only` (`127.0.0.1:8088`) to avoid port conflicts.
+- Configures UFW firewall (`22, 80, 443, 25, 465, 587, 993, 995, 8088`).
+- Generates a secure `.env` (random `JWT_SECRET` & `POSTGRES_PASSWORD`, `DELIVERY_MODE=relay` via `stalwart`, empty `ADMIN_*` for the web wizard).
+- Pulls prebuilt `ghcr.io` images (`--build` to compile locally), starts the stack, and waits for `/api/v1/health`.
+
+*(For servers that already have host Nginx, you can explicitly run `sudo bash scripts/install.sh --mode app-only --port 8088`.)*
+
+### 3. Complete the 7-Step Web Setup Wizard
+Open `http://<SERVER_IP>:8088` (or `http://<SERVER_IP>`) in your browser and follow the wizard:
+1. **Super Admin** (`withoutSuperAdmin`)
+2. **Server Domain & Mail Hostname**
+3. **DNS Verification** (register the shown records in your DNS panel and verify)
+4. **SSL (Automatic HTTPS):** Click **Issue SSL with Certbot** — `frontend` proxies `/.well-known/acme-challenge/` to `backend:80`, and automatically generates port `443` HTTPS config & reloads Nginx as soon as the cert is issued.
+5. **Storage** (`local` or `S3` with live SigV4 check)
+6. **Mail & Port 25 Check**
+7. **Admin Email OTP Verification** -> Server becomes `active`
+
+### 4. Useful Production Operations
+```bash
+docker compose ps                                      # Check container status
+docker compose logs -f backend                         # Tail backend logs
+git pull && docker compose pull && docker compose up -d --no-build   # Fast update
+ssh -L 8089:127.0.0.1:8089 root@<SERVER_IP>            # Access Stalwart Admin UI at http://localhost:8089
+```
+
+---
+
 ## Documentation & Engineering Standards
 
+- **Raw VPS Installation Guide (Persian / Detailed):** [docs/technical/vps_installation_guide.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/vps_installation_guide.md)
+- **Docker & Installer Reference:** [docs/technical/deployment_and_installer.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/deployment_and_installer.md)
 - **Agent Context:** [agent.md](file:///home/pourghadirihossein/Desktop/smtpilot/agent.md)
 - **Strict Engineering Rules:** [GEMINI.md](file:///home/pourghadirihossein/Desktop/smtpilot/GEMINI.md)
 - **Database Schema Docs:** [docs/database/](file:///home/pourghadirihossein/Desktop/smtpilot/docs/database/tables_reference.md)
@@ -52,15 +112,3 @@ npm install
 npm run dev
 ```
 Frontend listens on `http://localhost:5173` and proxies `/api` to `http://localhost:8080`.
-
-## Ubuntu / Debian Installer (`scripts/install.sh`)
-
-- **Full Installation** (installs Docker Engine, Compose plugin, UFW rules, builds & starts stack):
-```bash
-sudo bash scripts/install.sh --mode full
-```
-
-- **App-Only Installation** (for servers that already have Docker + Nginx, binds to `127.0.0.1:8088`):
-```bash
-sudo bash scripts/install.sh --mode app-only --port 8088
-```
