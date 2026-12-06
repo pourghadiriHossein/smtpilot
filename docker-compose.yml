@@ -16,6 +16,7 @@ services:
       retries: 5
 
   backend:
+    image: ${SMTPILOT_BACKEND_IMAGE:-ghcr.io/pourghadirihossein/smtpilot-backend:latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -25,8 +26,12 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      APP_ENV: ${APP_ENV:-production}
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: 8080
+      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-64-char-random-secret-in-production}
+      JWT_TTL_SECS: ${JWT_TTL_SECS:-604800}
+      MEDIA_LOCAL_DIR: ${MEDIA_LOCAL_DIR:-/app/storage/media}
       DATABASE_URL: ${DATABASE_URL:-postgres://smtpilot:smtpilot_secret_password@postgres:5432/smtpilot}
       DATABASE_MAX_CONNECTIONS: ${DATABASE_MAX_CONNECTIONS:-10}
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
@@ -39,13 +44,18 @@ services:
       SMTP_RELAY_PASS: ${SMTP_RELAY_PASS:-}
       SMTP_TIMEOUT_SECS: ${SMTP_TIMEOUT_SECS:-20}
       SMTP_RELAY_DANGEROUS_ACCEPT_INVALID_CERTS: ${SMTP_RELAY_DANGEROUS_ACCEPT_INVALID_CERTS:-false}
-      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@smtpilot.local}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@123456}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       WATCHDOG_INTERVAL_SECS: ${WATCHDOG_INTERVAL_SECS:-3600}
     ports:
       - "127.0.0.1:${HTTP_PORT:-8080}:8080"
+    volumes:
+      - smtpilot_media_data:/app/storage/media
+      - smtpilot_letsencrypt:/etc/letsencrypt
 
   frontend:
+    image: ${SMTPILOT_FRONTEND_IMAGE:-ghcr.io/pourghadirihossein/smtpilot-frontend:latest}
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -73,3 +83,5 @@ services:
 volumes:
   smtpilot_pg_data:
   smtpilot_stalwart_data:
+  smtpilot_media_data:
+  smtpilot_letsencrypt:

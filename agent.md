@@ -47,12 +47,17 @@ This file serves as the definitive architectural reference for any AI agent work
   - [inbound_bounce_and_fbl.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/inbound_bounce_and_fbl.md)
   - [s3_and_stalwart_storage.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/s3_and_stalwart_storage.md)
   - [deployment_and_installer.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/deployment_and_installer.md)
+  - [vps_installation_guide.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/vps_installation_guide.md)
   - [local_dev_and_migrations.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/local_dev_and_migrations.md)
   - [query_and_result_builder.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/query_and_result_builder.md)
 - **History (`docs/history/`)**:
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Prebuilt GHCR Images CI/CD, Docker Compose Hardening & `install.sh` Zero-Compile Mode (2026-12-06)**:
+  - Added `.github/workflows/docker-publish.yml` building and pushing `ghcr.io/pourghadirihossein/smtpilot-backend` and `ghcr.io/pourghadirihossein/smtpilot-frontend` (`linux/amd64`) on pushes to `main`/`master`/`dev`, `v*` tags, and manual dispatch.
+  - Updated `docker-compose.yml` (`image:` fields pointing to GHCR, `JWT_SECRET`/`MEDIA_LOCAL_DIR`/`APP_ENV`, empty `ADMIN_*` defaults for `withoutSuperAdmin` wizard, persistent `smtpilot_media_data` and `smtpilot_letsencrypt` volumes), `backend/Dockerfile` (`openssl`, `certbot`, `/app/storage/media`), `frontend/Dockerfile` (`npm ci`), and `frontend/nginx.conf` (`client_max_body_size 30M`).
+  - Updated `scripts/install.sh` to pull prebuilt GHCR images by default (with `--build` opt-in), fall back to `docker.io`/`docker-compose-v2` if `download.docker.com` is blocked, and auto-generate `JWT_SECRET` when placeholder is present. Updated `docs/technical/vps_installation_guide.md` and `docs/technical/deployment_and_installer.md`.
 - **`withoutSuperAdmin` Boot State, `media` Table, Storage Wizard Step, & 10-Min Email OTP Flows (2026-12-06)**:
   - Added migration `backend/migrations/20261206000001_AddWithoutSuperAdminAndMediaTable.sql` adding `without_super_admin` to `servers.status`, `servers.storage_disk`, the `media` table (`id`, `disk`, `object_key`, `original_name`, `extension`, `mime_type`, `size`, `checksum`, `meta`, `created_at`, `updated_at`, `deleted_at`), and `domains.bimi_media_id` FK.
   - Added `Media` entity, `MediaRepository`, `CodeRepository`, `ServerStatus::WithoutSuperAdmin`, and `ObjectStorage::{test_s3_connection, write_local, read_local}` across `smtpilot-domain` & `smtpilot-infrastructure` (`PgStore`, `InMemoryStore`, `S3ObjectStorage`, `NoopObjectStorage`).
