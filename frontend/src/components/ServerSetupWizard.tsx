@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   Copy,
