@@ -3,8 +3,15 @@ use serde::{Deserialize, Serialize};
 
 use uuid::Uuid;
 
-use crate::entities::{AuthenticatedSubject, InboundEventType};
+use crate::entities::{AuthenticatedSubject, InboundEventType, WebhookEndpoint};
 use crate::error::AppError;
+
+#[derive(Debug, Clone)]
+pub struct EmailAttachmentInput {
+    pub filename: String,
+    pub content_type: String,
+    pub content: Vec<u8>,
+}
 
 #[derive(Debug, Clone)]
 pub struct MimeComposeInput {
@@ -16,6 +23,7 @@ pub struct MimeComposeInput {
     pub text_body: Option<String>,
     pub unsubscribe_url: Option<String>,
     pub message_id: String,
+    pub attachments: Vec<EmailAttachmentInput>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,6 +191,7 @@ pub struct CertbotIssueResult {
     pub domain: String,
     pub privkey_path: String,
     pub fullchain_path: String,
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
     pub output: String,
 }
 
@@ -191,4 +200,68 @@ pub trait CertbotManager: Send + Sync {
     async fn check_status(&self) -> CertbotStatus;
     async fn install_certbot(&self) -> Result<CertbotInstallResult, AppError>;
     async fn issue_certificate(&self, input: &CertbotIssueInput) -> Result<CertbotIssueResult, AppError>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebhookDeliveryPayload {
+    pub event: String,
+    pub event_id: Uuid,
+    pub recipient_email: String,
+    pub sender_email: String,
+    pub diagnostic_code: Option<String>,
+    pub occurred_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[async_trait]
+pub trait WebhookDispatcher: Send + Sync {
+    async fn dispatch(
+        &self,
+        endpoint: &WebhookEndpoint,
+        payload: &WebhookDeliveryPayload,
+    ) -> Result<(), String>;
+}
+
+#[derive(Debug, Clone)]
+pub struct ObjectUploadInput {
+    pub key: String,
+    pub content_type: String,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadedObject {
+    pub key: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct S3ConnectionTestInput {
+    pub endpoint: String,
+    pub region: String,
+    pub bucket: String,
+    pub access_key: String,
+    pub secret_key: String,
+    pub force_path_style: bool,
+}
+
+#[async_trait]
+pub trait ObjectStorage: Send + Sync {
+    async fn is_configured(&self) -> bool;
+    async fn upload_object(
+        &self,
+        input: ObjectUploadInput,
+        public_url: bool,
+        presign_expires_secs: u64,
+    ) -> Result<UploadedObject, AppError>;
+    async fn test_s3_connection(&self, input: &S3ConnectionTestInput) -> Result<(), AppError>;
+    async fn write_local(&self, key: &str, data: &[u8]) -> Result<(), AppError>;
+    async fn read_local(&self, key: &str) -> Result<Vec<u8>, AppError>;
+}
+
+#[async_trait]
+pub trait ServerProbe: Send + Sync {
+    async fn detect_public_ipv4(&self) -> Option<String>;
+    async fn check_port_25_outbound(&self) -> bool;
 }

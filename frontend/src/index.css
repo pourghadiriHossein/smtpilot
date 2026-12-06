@@ -83,6 +83,13 @@ html[lang="fa"] body {
   font-family: "Vazirmatn", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
+html[lang="fa"] input::placeholder,
+html[lang="fa"] textarea::placeholder {
+  direction: rtl;
+  text-align: right;
+  font-family: "Vazirmatn", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
 @keyframes blinkCursor {
   0%, 49% {
     opacity: 1;

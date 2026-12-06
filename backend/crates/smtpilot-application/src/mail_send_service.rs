@@ -1,13 +1,19 @@
 use std::sync::Arc;
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::Utc;
 use serde::Serialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    AppError, DispatchPayload, DkimSigner, DomainDnsStatus, MailAccountRepository,
-    MailAccountStatus, MailLog, MailLogRepository, MailLogStatus, MailTransport,
-    ManagedDomainRepository, MimeComposeInput, MimeComposer, SettingRepository, TrashFilter,
+    AppError, DispatchPayload, DkimSigner, DomainDnsStatus, EmailAttachmentInput,
+    IpPoolRepository, IpStatus, MailAccountRepository, MailAccountStatus, MailLog,
+    MailLogRepository, MailLogStatus, MailTransport, ManagedDomainRepository, Media,
+    MediaRepository, MimeComposeInput, MimeComposer, ObjectStorage, ObjectUploadInput, SendingIp,
+    SendingIpRepository, ServerRepository, SettingRepository, StreamType, SuppressionRepository,
+    TrashFilter,
 };
 
 use crate::dtos::SendMailboxEmailDto;
@@ -32,9 +38,15 @@ pub struct MailSendService {
     mail_accounts: Arc<dyn MailAccountRepository>,
     managed_domains: Arc<dyn ManagedDomainRepository>,
     settings: Arc<dyn SettingRepository>,
+    suppressions: Arc<dyn SuppressionRepository>,
+    ip_pools: Arc<dyn IpPoolRepository>,
+    sending_ips: Arc<dyn SendingIpRepository>,
     composer: Arc<dyn MimeComposer>,
     dkim: Arc<dyn DkimSigner>,
     transport: Arc<dyn MailTransport>,
+    object_storage: Arc<dyn ObjectStorage>,
+    servers: Arc<dyn ServerRepository>,
+    media_repo: Arc<dyn MediaRepository>,
 }
 
 impl MailSendService {
@@ -44,18 +56,30 @@ impl MailSendService {
         mail_accounts: Arc<dyn MailAccountRepository>,
         managed_domains: Arc<dyn ManagedDomainRepository>,
         settings: Arc<dyn SettingRepository>,
+        suppressions: Arc<dyn SuppressionRepository>,
+        ip_pools: Arc<dyn IpPoolRepository>,
+        sending_ips: Arc<dyn SendingIpRepository>,
         composer: Arc<dyn MimeComposer>,
         dkim: Arc<dyn DkimSigner>,
         transport: Arc<dyn MailTransport>,
+        object_storage: Arc<dyn ObjectStorage>,
+        servers: Arc<dyn ServerRepository>,
+        media_repo: Arc<dyn MediaRepository>,
     ) -> Self {
         Self {
             mail_logs,
             mail_accounts,
             managed_domains,
             settings,
+            suppressions,
+            ip_pools,
+            sending_ips,
             composer,
             dkim,
             transport,
+            object_storage,
+            servers,
+            media_repo,
         }
     }
 
@@ -199,6 +223,13 @@ impl MailSendService {
             ));
         }
 
+        if self.suppressions.is_suppressed(&to_email).await? {
+            return Err(AppError::validation_single(
+                "toEmail",
+                format!("Recipient '{}' is on the suppression list.", to_email),
+            ));
+        }
+
         let sent_today = self.mail_logs.count_sent_today(account.id).await?;
         if sent_today >= i64::from(account.daily_send_limit) {
             return Err(AppError::validation_single(
@@ -210,16 +241,106 @@ impl MailSendService {
             ));
         }
 
+        let decoded_attachments = decode_and_validate_attachments(&dto.attachments)?;
+        let total_attachment_bytes: usize = decoded_attachments.iter().map(|a| a.content.len()).sum();
+
+        let mut final_html_body = dto.html_body.clone();
+        let mut final_text_body = dto.text_body.clone();
+        let mime_attachments = if total_attachment_bytes > MAX_INLINE_ATTACHMENT_BYTES {
+            if !self.object_storage.is_configured().await {
+                return Err(AppError::validation_single(
+                    "attachments",
+                    "Attachments exceed 15 MB. Configure S3 storage in Settings -> Mail to offload large files as download links.",
+                ));
+            }
+            let mut uploaded_links = Vec::with_capacity(decoded_attachments.len());
+            for att in decoded_attachments {
+                let media_id = Uuid::new_v4();
+                let obj_key = format!("attachments/{}/{}", media_id, att.filename);
+                let checksum: String = Sha256::digest(&att.content)
+                    .iter()
+                    .map(|b| format!("{:02x}", b))
+                    .collect();
+                let size = att.content.len() as i64;
+                let ext = att
+                    .filename
+                    .rsplit('.')
+                    .next()
+                    .filter(|e| !e.is_empty() && *e != att.filename)
+                    .map(|e| e.to_lowercase());
+                let uploaded = self
+                    .object_storage
+                    .upload_object(
+                        ObjectUploadInput {
+                            key: obj_key.clone(),
+                            content_type: att.content_type.clone(),
+                            data: att.content,
+                        },
+                        false,
+                        604_800,
+                    )
+                    .await?;
+                let now = Utc::now();
+                let _ = self
+                    .media_repo
+                    .save(Media {
+                        id: media_id,
+                        disk: "s3".to_string(),
+                        object_key: obj_key,
+                        original_name: att.filename.clone(),
+                        extension: ext,
+                        mime_type: att.content_type,
+                        size,
+                        checksum,
+                        meta: json!({ "purpose": "email_attachment", "mailAccountId": account.id }),
+                        created_at: now,
+                        updated_at: now,
+                        deleted_at: None,
+                    })
+                    .await?;
+                uploaded_links.push((att.filename, uploaded.url));
+            }
+            let html_links = uploaded_links
+                .iter()
+                .map(|(name, url)| {
+                    format!(
+                        "<li><a href=\"{url}\" target=\"_blank\" rel=\"noopener noreferrer\">{name}</a></li>"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            let text_links = uploaded_links
+                .iter()
+                .map(|(name, url)| format!("- {name}: {url}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let html_block = format!(
+                "<hr style=\"margin:16px 0;border:none;border-top:1px solid #e2e8f0\"/><p><strong>Attachments (S3):</strong></p><ul>{html_links}</ul>"
+            );
+            final_html_body = Some(match final_html_body {
+                Some(h) if !h.trim().is_empty() => format!("{h}{html_block}"),
+                _ => html_block,
+            });
+            final_text_body = Some(match final_text_body {
+                Some(t) if !t.trim().is_empty() => format!("{t}\n\nAttachments:\n{text_links}"),
+                _ => format!("Attachments:\n{text_links}"),
+            });
+            Vec::new()
+        } else {
+            decoded_attachments
+        };
+
         let message_id = format!("<{}@{}>", Uuid::new_v4(), domain.domain);
         let composed = self.composer.compose(&MimeComposeInput {
             from_name: account.display_name.clone(),
             from_email: account.email.clone(),
             to_email: to_email.clone(),
             subject: subject.clone(),
-            html_body: dto.html_body.clone(),
-            text_body: dto.text_body.clone(),
+            html_body: final_html_body,
+            text_body: final_text_body,
             unsubscribe_url: dto.unsubscribe_url.clone(),
             message_id: message_id.clone(),
+            attachments: mime_attachments,
         })?;
 
         let (signed_rfc822, dkim_signed) = match (
@@ -238,23 +359,50 @@ impl MailSendService {
             _ => (composed.raw_rfc822, false),
         };
 
-        let source_ip = self
-            .settings
-            .find_active_by_key("dns.server_ipv4")
-            .await?
-            .and_then(|s| s.value)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "127.0.0.1".to_string());
+        let mut selected_ip = self.select_ip_for_stream(dto.stream_type.clone()).await?;
 
-        let ehlo_hostname = self
-            .settings
-            .find_active_by_key("dns.mail_hostname")
-            .await?
-            .and_then(|s| s.value)
-            .map(|s| s.trim().to_lowercase())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("mail.{}", domain.domain));
+        let (source_ip, ehlo_hostname) = if let Some(ref ip) = selected_ip {
+            (ip.ip_address.clone(), ip.ehlo_hostname.clone())
+        } else {
+            let server_row = self.servers.get_active().await?;
+            let fallback_ip = server_row
+                .as_ref()
+                .and_then(|s| s.ipv4.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let fallback_ip = match fallback_ip {
+                Some(ip) => ip,
+                None => self
+                    .settings
+                    .find_active_by_key("dns.server_ipv4")
+                    .await?
+                    .and_then(|s| s.value)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "127.0.0.1".to_string()),
+            };
+
+            let fallback_ehlo = server_row
+                .as_ref()
+                .and_then(|s| s.mail_hostname.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_lowercase());
+            let fallback_ehlo = match fallback_ehlo {
+                Some(ehlo) => ehlo,
+                None => self
+                    .settings
+                    .find_active_by_key("dns.mail_hostname")
+                    .await?
+                    .and_then(|s| s.value)
+                    .map(|s| s.trim().to_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("mail.{}", domain.domain)),
+            };
+
+            (fallback_ip, fallback_ehlo)
+        };
 
         let dispatch = self
             .transport
@@ -266,6 +414,12 @@ impl MailSendService {
                 signed_rfc822: signed_rfc822.clone(),
             })
             .await?;
+
+        if let Some(mut ip) = selected_ip.take() {
+            ip.sent_today += 1;
+            ip.updated_at = Utc::now();
+            self.sending_ips.save(ip).await?;
+        }
 
         let status = if !dispatch.delivered {
             MailLogStatus::Failed
@@ -301,4 +455,119 @@ impl MailSendService {
             raw_rfc822: signed_rfc822,
         })
     }
+
+    async fn select_ip_for_stream(
+        &self,
+        stream_type: Option<StreamType>,
+    ) -> Result<Option<SendingIp>, AppError> {
+        let Some(stream) = stream_type else {
+            return Ok(None);
+        };
+
+        let pools = self.ip_pools.list(TrashFilter::ActiveOnly).await?;
+        let matching_pools: Vec<_> = pools
+            .into_iter()
+            .filter(|p| p.stream_type == stream)
+            .collect();
+
+        if matching_pools.is_empty() {
+            return Ok(None);
+        }
+
+        let mut candidates = Vec::new();
+        for pool in matching_pools {
+            let mut ips = self
+                .sending_ips
+                .list(Some(pool.id), TrashFilter::ActiveOnly)
+                .await?;
+            candidates.append(&mut ips);
+        }
+
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+
+        let healthy = candidates.into_iter().find(|ip| {
+            matches!(ip.status, IpStatus::Active | IpStatus::WarmingUp)
+                && ip.blacklist_hits.is_empty()
+                && ip.sent_today < ip.daily_limit
+        });
+
+        match healthy {
+            Some(ip) => Ok(Some(ip)),
+            None => Err(AppError::QuotaExceeded(
+                "No healthy sending IP with remaining warm-up capacity is available for this stream."
+                    .to_string(),
+            )),
+        }
+    }
+}
+
+const MAX_ATTACHMENT_COUNT: usize = 10;
+const MAX_INLINE_ATTACHMENT_BYTES: usize = 15 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES: usize = 50 * 1024 * 1024;
+
+fn decode_and_validate_attachments(
+    items: &[crate::dtos::EmailAttachmentDto],
+) -> Result<Vec<EmailAttachmentInput>, AppError> {
+    if items.len() > MAX_ATTACHMENT_COUNT {
+        return Err(AppError::validation_single(
+            "attachments",
+            format!("At most {} attachments are allowed per email.", MAX_ATTACHMENT_COUNT),
+        ));
+    }
+
+    let mut total_bytes: usize = 0;
+    let mut out = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let filename: String = item
+            .filename
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, '/' | '\\' | '\r' | '\n' | '\0'))
+            .collect();
+        if filename.is_empty() {
+            return Err(AppError::validation_single(
+                "attachments",
+                format!("Attachment #{} must have a valid filename.", idx + 1),
+            ));
+        }
+
+        let b64 = item.content_base64.trim();
+        let bytes = BASE64.decode(b64).map_err(|_| {
+            AppError::validation_single(
+                "attachments",
+                format!("Attachment '{}' contains invalid base64 data.", filename),
+            )
+        })?;
+        if bytes.is_empty() {
+            return Err(AppError::validation_single(
+                "attachments",
+                format!("Attachment '{}' cannot be empty.", filename),
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(bytes.len());
+        if total_bytes > MAX_TOTAL_ATTACHMENT_BYTES {
+            return Err(AppError::validation_single(
+                "attachments",
+                "Total attachment size exceeds the 50 MB limit.",
+            ));
+        }
+
+        let content_type = item
+            .content_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("application/octet-stream")
+            .to_string();
+
+        out.push(EmailAttachmentInput {
+            filename,
+            content_type,
+            content: bytes,
+        });
+    }
+
+    Ok(out)
 }

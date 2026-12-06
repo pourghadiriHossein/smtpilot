@@ -12,7 +12,6 @@ use super::PgStore;
 #[derive(FromRow)]
 struct WebhookEndpointRow {
     id: Uuid,
-    tenant_id: Uuid,
     url: String,
     events: Vec<String>,
     secret: String,
@@ -26,7 +25,6 @@ impl From<WebhookEndpointRow> for WebhookEndpoint {
     fn from(r: WebhookEndpointRow) -> Self {
         Self {
             id: r.id,
-            tenant_id: r.tenant_id,
             url: r.url,
             events: r.events,
             secret: r.secret,
@@ -40,21 +38,16 @@ impl From<WebhookEndpointRow> for WebhookEndpoint {
 
 #[async_trait]
 impl WebhookEndpointRepository for PgStore {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<WebhookEndpoint>, AppError> {
+    async fn list(&self, trash: TrashFilter) -> Result<Vec<WebhookEndpoint>, AppError> {
         let sql = format!(
-            "SELECT id, tenant_id, url, events, secret, is_active, created_at, updated_at, deleted_at \
+            "SELECT id, url, events, secret, is_active, created_at, updated_at, deleted_at \
              FROM webhook_endpoints \
-             WHERE {} AND ($1::uuid IS NULL OR tenant_id = $1) \
+             WHERE {} \
              ORDER BY created_at DESC",
             trash_sql(trash)
         );
 
         let rows = sqlx::query_as::<_, WebhookEndpointRow>(&sql)
-            .bind(tenant_id)
             .fetch_all(&self.pool)
             .await
             .map_err(map_db_error)?;
@@ -64,7 +57,7 @@ impl WebhookEndpointRepository for PgStore {
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<WebhookEndpoint>, AppError> {
         let row = sqlx::query_as::<_, WebhookEndpointRow>(
-            "SELECT id, tenant_id, url, events, secret, is_active, created_at, updated_at, deleted_at \
+            "SELECT id, url, events, secret, is_active, created_at, updated_at, deleted_at \
              FROM webhook_endpoints WHERE id = $1",
         )
         .bind(id)
@@ -77,10 +70,9 @@ impl WebhookEndpointRepository for PgStore {
 
     async fn save(&self, endpoint: WebhookEndpoint) -> Result<WebhookEndpoint, AppError> {
         let row = sqlx::query_as::<_, WebhookEndpointRow>(
-            "INSERT INTO webhook_endpoints (id, tenant_id, url, events, secret, is_active, created_at, updated_at, deleted_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+            "INSERT INTO webhook_endpoints (id, url, events, secret, is_active, created_at, updated_at, deleted_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              ON CONFLICT (id) DO UPDATE SET \
-                tenant_id = EXCLUDED.tenant_id, \
                 url = EXCLUDED.url, \
                 events = EXCLUDED.events, \
                 secret = EXCLUDED.secret, \
@@ -88,10 +80,9 @@ impl WebhookEndpointRepository for PgStore {
                 created_at = EXCLUDED.created_at, \
                 updated_at = EXCLUDED.updated_at, \
                 deleted_at = EXCLUDED.deleted_at \
-             RETURNING id, tenant_id, url, events, secret, is_active, created_at, updated_at, deleted_at",
+             RETURNING id, url, events, secret, is_active, created_at, updated_at, deleted_at",
         )
         .bind(endpoint.id)
-        .bind(endpoint.tenant_id)
         .bind(&endpoint.url)
         .bind(&endpoint.events)
         .bind(&endpoint.secret)

@@ -6,29 +6,23 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, ApiKey, ApiKeyRepository,
-    AppError, DomainDnsRecord, EmailMessage, EmailMessageRepository, EndpointRecord,
-    EndpointRegistryRepository, EndpointSyncItem, EndpointWithPermissions, InboundEvent,
-    InboundEventRepository, IpPool, IpPoolRepository, MailAccount, MailAccountRepository, MailLog,
-    MailLogRepository, MailLogStatus, ManagedDomain, ManagedDomainRepository,
+    AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, AppError, Code, CodePurpose,
+    CodeRepository, CodeStatus, DomainDnsRecord, EndpointRecord, EndpointRegistryRepository,
+    EndpointSyncItem, EndpointWithPermissions, InboundEvent, InboundEventRepository, IpPool,
+    IpPoolRepository, MailAccount, MailAccountRepository, MailLog, MailLogRepository,
+    MailLogStatus, ManagedDomain, ManagedDomainRepository, Media, MediaRepository,
     PermissionRecord, PermissionRepository, PermissionSyncItem, Role, RoleRepository, RoleSyncItem,
-    SendingDomain,
-    SendingDomainRepository, SendingIp, SendingIpRepository, Setting, SettingCategory,
-    SettingRepository, SettingSeedItem, Suppression, SuppressionRepository, Tenant,
-    TenantRepository, TrashFilter, User, UserRepository, UserStatus, WebhookEndpoint,
-    WebhookEndpointRepository,
+    SendingIp, SendingIpRepository, Server, ServerRepository, Setting, SettingCategory,
+    SettingRepository, SettingSeedItem, Suppression, SuppressionRepository, TrashFilter, User,
+    UserRepository, UserStatus, WebhookEndpoint, WebhookEndpointRepository,
 };
 
 use crate::demo_seed::build_demo_dataset;
 
 #[derive(Default)]
 struct StoreData {
-    tenants: HashMap<Uuid, Tenant>,
-    api_keys: HashMap<Uuid, ApiKey>,
     ip_pools: HashMap<Uuid, IpPool>,
     sending_ips: HashMap<Uuid, SendingIp>,
-    sending_domains: HashMap<Uuid, SendingDomain>,
-    email_messages: HashMap<Uuid, EmailMessage>,
     suppressions: HashMap<Uuid, Suppression>,
     webhooks: HashMap<Uuid, WebhookEndpoint>,
     inbound_events: HashMap<Uuid, InboundEvent>,
@@ -45,6 +39,9 @@ struct StoreData {
     domain_dns_records: HashMap<Uuid, DomainDnsRecord>,
     mail_accounts: HashMap<Uuid, MailAccount>,
     mail_logs: HashMap<Uuid, MailLog>,
+    server: Option<Server>,
+    media: HashMap<Uuid, Media>,
+    codes: HashMap<Uuid, Code>,
 }
 
 #[derive(Clone)]
@@ -62,23 +59,11 @@ impl InMemoryStore {
     pub fn seeded() -> Self {
         let mut data = StoreData::default();
         let dataset = build_demo_dataset().expect("Demo dataset generation failed");
-        for tenant in dataset.tenants {
-            data.tenants.insert(tenant.id, tenant);
-        }
         for pool in dataset.ip_pools {
             data.ip_pools.insert(pool.id, pool);
         }
         for ip in dataset.sending_ips {
             data.sending_ips.insert(ip.id, ip);
-        }
-        for domain in dataset.sending_domains {
-            data.sending_domains.insert(domain.id, domain);
-        }
-        for key in dataset.api_keys {
-            data.api_keys.insert(key.id, key);
-        }
-        for msg in dataset.email_messages {
-            data.email_messages.insert(msg.id, msg);
         }
         for sup in dataset.suppressions {
             data.suppressions.insert(sup.id, sup);
@@ -90,77 +75,6 @@ impl InMemoryStore {
         Self {
             inner: Arc::new(RwLock::new(data)),
         }
-    }
-}
-
-#[async_trait]
-impl TenantRepository for InMemoryStore {
-    async fn list(&self, trash: TrashFilter, search: Option<&str>) -> Result<Vec<Tenant>, AppError> {
-        let guard = self.inner.read().await;
-        let q = search.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
-        let mut items: Vec<Tenant> = guard
-            .tenants
-            .values()
-            .filter(|t| trash.matches(t.deleted_at.is_some()))
-            .filter(|t| match &q {
-                Some(term) => {
-                    t.name.to_lowercase().contains(term) || t.slug.to_lowercase().contains(term)
-                }
-                None => true,
-            })
-            .cloned()
-            .collect();
-        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        Ok(items)
-    }
-
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<Tenant>, AppError> {
-        Ok(self.inner.read().await.tenants.get(&id).cloned())
-    }
-
-    async fn find_by_slug(&self, slug: &str) -> Result<Option<Tenant>, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .tenants
-            .values()
-            .find(|t| t.deleted_at.is_none() && t.slug == slug)
-            .cloned())
-    }
-
-    async fn save(&self, tenant: Tenant) -> Result<Tenant, AppError> {
-        self.inner.write().await.tenants.insert(tenant.id, tenant.clone());
-        Ok(tenant)
-    }
-}
-
-#[async_trait]
-impl ApiKeyRepository for InMemoryStore {
-    async fn list_by_tenant(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<ApiKey>, AppError> {
-        let guard = self.inner.read().await;
-        let mut items: Vec<ApiKey> = guard
-            .api_keys
-            .values()
-            .filter(|k| trash.matches(k.deleted_at.is_some()))
-            .filter(|k| tenant_id.map_or(true, |tid| k.tenant_id == tid))
-            .cloned()
-            .collect();
-        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        Ok(items)
-    }
-
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<ApiKey>, AppError> {
-        Ok(self.inner.read().await.api_keys.get(&id).cloned())
-    }
-
-    async fn save(&self, key: ApiKey) -> Result<ApiKey, AppError> {
-        self.inner.write().await.api_keys.insert(key.id, key.clone());
-        Ok(key)
     }
 }
 
@@ -240,95 +154,13 @@ impl SendingIpRepository for InMemoryStore {
 }
 
 #[async_trait]
-impl SendingDomainRepository for InMemoryStore {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<SendingDomain>, AppError> {
-        let guard = self.inner.read().await;
-        let mut items: Vec<SendingDomain> = guard
-            .sending_domains
-            .values()
-            .filter(|d| trash.matches(d.deleted_at.is_some()))
-            .filter(|d| tenant_id.map_or(true, |tid| d.tenant_id == tid))
-            .cloned()
-            .collect();
-        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        Ok(items)
-    }
-
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<SendingDomain>, AppError> {
-        Ok(self.inner.read().await.sending_domains.get(&id).cloned())
-    }
-
-    async fn find_by_domain(
-        &self,
-        tenant_id: Uuid,
-        domain: &str,
-    ) -> Result<Option<SendingDomain>, AppError> {
-        Ok(self
-            .inner
-            .read()
-            .await
-            .sending_domains
-            .values()
-            .find(|d| d.deleted_at.is_none() && d.tenant_id == tenant_id && d.domain == domain)
-            .cloned())
-    }
-
-    async fn save(&self, domain: SendingDomain) -> Result<SendingDomain, AppError> {
-        self.inner
-            .write()
-            .await
-            .sending_domains
-            .insert(domain.id, domain.clone());
-        Ok(domain)
-    }
-}
-
-#[async_trait]
-impl EmailMessageRepository for InMemoryStore {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<EmailMessage>, AppError> {
-        let guard = self.inner.read().await;
-        let mut items: Vec<EmailMessage> = guard
-            .email_messages
-            .values()
-            .filter(|m| trash.matches(m.deleted_at.is_some()))
-            .filter(|m| tenant_id.map_or(true, |tid| m.tenant_id == tid))
-            .cloned()
-            .collect();
-        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        Ok(items)
-    }
-
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<EmailMessage>, AppError> {
-        Ok(self.inner.read().await.email_messages.get(&id).cloned())
-    }
-
-    async fn save(&self, msg: EmailMessage) -> Result<EmailMessage, AppError> {
-        self.inner.write().await.email_messages.insert(msg.id, msg.clone());
-        Ok(msg)
-    }
-}
-
-#[async_trait]
 impl SuppressionRepository for InMemoryStore {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<Suppression>, AppError> {
+    async fn list(&self, trash: TrashFilter) -> Result<Vec<Suppression>, AppError> {
         let guard = self.inner.read().await;
         let mut items: Vec<Suppression> = guard
             .suppressions
             .values()
             .filter(|s| trash.matches(s.deleted_at.is_some()))
-            .filter(|s| tenant_id.map_or(true, |tid| s.tenant_id == tid))
             .cloned()
             .collect();
         items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -339,7 +171,7 @@ impl SuppressionRepository for InMemoryStore {
         Ok(self.inner.read().await.suppressions.get(&id).cloned())
     }
 
-    async fn is_suppressed(&self, tenant_id: Uuid, email: &str) -> Result<bool, AppError> {
+    async fn is_suppressed(&self, email: &str) -> Result<bool, AppError> {
         let normalized = email.trim().to_lowercase();
         Ok(self
             .inner
@@ -347,7 +179,7 @@ impl SuppressionRepository for InMemoryStore {
             .await
             .suppressions
             .values()
-            .any(|s| s.deleted_at.is_none() && s.tenant_id == tenant_id && s.email == normalized))
+            .any(|s| s.deleted_at.is_none() && s.email.eq_ignore_ascii_case(&normalized)))
     }
 
     async fn save(&self, suppression: Suppression) -> Result<Suppression, AppError> {
@@ -362,17 +194,12 @@ impl SuppressionRepository for InMemoryStore {
 
 #[async_trait]
 impl WebhookEndpointRepository for InMemoryStore {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<WebhookEndpoint>, AppError> {
+    async fn list(&self, trash: TrashFilter) -> Result<Vec<WebhookEndpoint>, AppError> {
         let guard = self.inner.read().await;
         let mut items: Vec<WebhookEndpoint> = guard
             .webhooks
             .values()
             .filter(|w| trash.matches(w.deleted_at.is_some()))
-            .filter(|w| tenant_id.map_or(true, |tid| w.tenant_id == tid))
             .cloned()
             .collect();
         items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -395,17 +222,12 @@ impl WebhookEndpointRepository for InMemoryStore {
 
 #[async_trait]
 impl InboundEventRepository for InMemoryStore {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<InboundEvent>, AppError> {
+    async fn list(&self, trash: TrashFilter) -> Result<Vec<InboundEvent>, AppError> {
         let guard = self.inner.read().await;
         let mut items: Vec<InboundEvent> = guard
             .inbound_events
             .values()
             .filter(|e| trash.matches(e.deleted_at.is_some()))
-            .filter(|e| tenant_id.map_or(true, |tid| e.tenant_id == Some(tid)))
             .cloned()
             .collect();
         items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -1316,5 +1138,106 @@ impl MailLogRepository for InMemoryStore {
         let mut guard = self.inner.write().await;
         guard.mail_logs.insert(log.id, log.clone());
         Ok(log)
+    }
+}
+
+#[async_trait]
+impl ServerRepository for InMemoryStore {
+    async fn get_active(&self) -> Result<Option<Server>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard.server.as_ref().filter(|s| s.deleted_at.is_none()).cloned())
+    }
+
+    async fn save(&self, server: Server) -> Result<Server, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.server = Some(server.clone());
+        Ok(server)
+    }
+}
+
+#[async_trait]
+impl MediaRepository for InMemoryStore {
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<Media>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard.media.get(&id).filter(|m| m.deleted_at.is_none()).cloned())
+    }
+
+    async fn save(&self, media: Media) -> Result<Media, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.media.insert(media.id, media.clone());
+        Ok(media)
+    }
+
+    async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError> {
+        let mut guard = self.inner.write().await;
+        if let Some(item) = guard.media.get_mut(&id).filter(|m| m.deleted_at.is_none()) {
+            let now = Utc::now();
+            item.deleted_at = Some(now);
+            item.updated_at = now;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl CodeRepository for InMemoryStore {
+    async fn find_active_valid(
+        &self,
+        destination: &str,
+        purpose: CodePurpose,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<Option<Code>, AppError> {
+        let guard = self.inner.read().await;
+        let dest = destination.trim().to_lowercase();
+        let mut matches: Vec<Code> = guard
+            .codes
+            .values()
+            .filter(|c| {
+                c.deleted_at.is_none()
+                    && c.destination.to_lowercase() == dest
+                    && c.purpose == purpose
+                    && c.status == CodeStatus::Valid
+                    && c.used_at.is_none()
+                    && c.expired_at.is_none_or(|exp| exp > now)
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(matches.into_iter().next())
+    }
+
+    async fn find_matching_valid(
+        &self,
+        destination: &str,
+        purpose: CodePurpose,
+        value: &str,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<Option<Code>, AppError> {
+        let guard = self.inner.read().await;
+        let dest = destination.trim().to_lowercase();
+        let val = value.trim();
+        let mut matches: Vec<Code> = guard
+            .codes
+            .values()
+            .filter(|c| {
+                c.deleted_at.is_none()
+                    && c.destination.to_lowercase() == dest
+                    && c.purpose == purpose
+                    && c.value == val
+                    && c.status == CodeStatus::Valid
+                    && c.used_at.is_none()
+                    && c.expired_at.is_none_or(|exp| exp > now)
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(matches.into_iter().next())
+    }
+
+    async fn save(&self, code: Code) -> Result<Code, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.codes.insert(code.id, code.clone());
+        Ok(code)
     }
 }

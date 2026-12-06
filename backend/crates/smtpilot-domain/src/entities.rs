@@ -3,49 +3,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::enums::{
-    CodeStatus, CodeType, DnsRecordType, DnsRecordVerificationStatus, DomainDnsStatus, Language,
-    MailAccountStatus, MailLogStatus, ManagedDomainStatus, PlatformService, SettingCategory,
-    UserStatus,
+    CodePurpose, CodeStatus, CodeType, DnsRecordType, DnsRecordVerificationStatus, DomainDnsStatus,
+    Language, MailAccountStatus, MailLogStatus, ManagedDomainStatus, PlatformService,
+    ServerSslStatus, ServerStatus, SettingCategory, UserStatus,
 };
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum TenantStatus {
-    Active,
-    Suspended,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Tenant {
-    pub id: Uuid,
-    pub name: String,
-    pub slug: String,
-    pub status: TenantStatus,
-    pub daily_quota: u32,
-    pub monthly_quota: u32,
-    pub sent_today: u32,
-    pub sent_this_month: u32,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub deleted_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiKey {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub name: String,
-    pub key_prefix: String,
-    #[serde(skip_serializing)]
-    pub key_hash: String,
-    pub scopes: Vec<String>,
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub deleted_at: Option<DateTime<Utc>>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -98,67 +59,6 @@ pub struct SendingIp {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum DomainStatus {
-    Pending,
-    Verified,
-    Failed,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SendingDomain {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub ip_pool_id: Option<Uuid>,
-    pub domain: String,
-    pub dkim_selector: String,
-    pub dkim_public_key: String,
-    #[serde(skip_serializing)]
-    pub dkim_private_key: String,
-    pub spf_verified: bool,
-    pub dkim_verified: bool,
-    pub dmarc_verified: bool,
-    pub status: DomainStatus,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub deleted_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum DeliveryStatus {
-    Queued,
-    Delivered,
-    DryRun,
-    Bounced,
-    Suppressed,
-    Failed,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EmailMessage {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub sending_domain_id: Uuid,
-    pub sending_ip_id: Option<Uuid>,
-    pub from_email: String,
-    pub to_email: String,
-    pub subject: String,
-    pub stream_type: StreamType,
-    pub status: DeliveryStatus,
-    pub message_id_header: String,
-    pub dkim_signed: bool,
-    pub has_text_fallback: bool,
-    pub has_unsubscribe_header: bool,
-    pub smtp_response: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub deleted_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
 pub enum SuppressionReason {
     HardBounce,
     SpamComplaint,
@@ -170,7 +70,6 @@ pub enum SuppressionReason {
 #[serde(rename_all = "camelCase")]
 pub struct Suppression {
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub email: String,
     pub reason: SuppressionReason,
     pub detail: Option<String>,
@@ -183,7 +82,6 @@ pub struct Suppression {
 #[serde(rename_all = "camelCase")]
 pub struct WebhookEndpoint {
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub url: String,
     pub events: Vec<String>,
     pub secret: String,
@@ -206,7 +104,6 @@ pub enum InboundEventType {
 #[serde(rename_all = "camelCase")]
 pub struct InboundEvent {
     pub id: Uuid,
-    pub tenant_id: Option<Uuid>,
     pub event_type: InboundEventType,
     pub sender_email: String,
     pub recipient_email: String,
@@ -356,6 +253,7 @@ pub struct Code {
     pub language: Language,
     #[serde(rename = "type")]
     pub code_type: CodeType,
+    pub purpose: CodePurpose,
     pub value: String,
     pub expired_at: Option<DateTime<Utc>>,
     pub used_at: Option<DateTime<Utc>>,
@@ -420,10 +318,21 @@ pub struct ManagedDomain {
     pub dmarc_verified: bool,
     pub dns_status: DomainDnsStatus,
     pub last_dns_checked_at: Option<DateTime<Utc>>,
+    pub bimi_media_id: Option<Uuid>,
+    #[serde(default)]
+    pub media_link: Option<String>,
     pub meta: serde_json::Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+}
+
+pub fn build_media_link(media_id: Option<Uuid>, base_domain: Option<&str>) -> Option<String> {
+    let id = media_id?;
+    match base_domain.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(domain) => Some(format!("https://{domain}/api/v1/media/{id}")),
+        None => Some(format!("/api/v1/media/{id}")),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -485,6 +394,45 @@ pub struct MailLog {
     pub dkim_signed: bool,
     pub status: MailLogStatus,
     pub smtp_response: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Server {
+    pub id: Uuid,
+    pub status: ServerStatus,
+    pub domain: Option<String>,
+    pub mail_hostname: Option<String>,
+    pub ipv4: Option<String>,
+    pub ipv6: Option<String>,
+    pub enforce_domain_only: bool,
+    pub ssl_status: ServerSslStatus,
+    pub ssl_certbot_email: Option<String>,
+    pub ssl_privkey_path: Option<String>,
+    pub ssl_fullchain_path: Option<String>,
+    pub ssl_expires_at: Option<DateTime<Utc>>,
+    pub storage_disk: String,
+    pub meta: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Media {
+    pub id: Uuid,
+    pub disk: String,
+    pub object_key: String,
+    pub original_name: String,
+    pub extension: Option<String>,
+    pub mime_type: String,
+    pub size: i64,
+    pub checksum: String,
+    pub meta: serde_json::Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,

@@ -92,6 +92,14 @@ impl MimeComposer for StalwartMimeComposer {
             }
         }
 
+        for att in &input.attachments {
+            builder = builder.attachment(
+                att.content_type.as_str(),
+                att.filename.as_str(),
+                att.content.as_slice(),
+            );
+        }
+
         let raw_bytes = builder
             .write_to_vec()
             .map_err(|e| AppError::Internal(format!("MIME build error: {}", e)))?;
@@ -389,6 +397,7 @@ mod tests {
                 text_body: Some("Hello from SMTPilot!".to_string()),
                 unsubscribe_url: Some("https://smart-space.xyz/unsubscribe".to_string()),
                 message_id: "<test-123@smart-space.xyz>".to_string(),
+                attachments: Vec::new(),
             })
             .unwrap();
 
@@ -456,5 +465,43 @@ mod tests {
         verifying_key
             .verify(signed_block.as_bytes(), &signature)
             .expect("DKIM signature must verify under RFC 6376 relaxed/relaxed");
+    }
+
+    #[test]
+    fn compose_includes_binary_attachment_in_mime() {
+        let signer = RsaDkimSigner;
+        let key_pair = signer.generate_key_pair().unwrap();
+        let composer = StalwartMimeComposer;
+        let composed = composer
+            .compose(&MimeComposeInput {
+                from_name: None,
+                from_email: "info@smart-space.xyz".to_string(),
+                to_email: "user@example.com".to_string(),
+                subject: "Attachment Test".to_string(),
+                html_body: Some("<p>See attached file.</p>".to_string()),
+                text_body: None,
+                unsubscribe_url: None,
+                message_id: "<att-1@smart-space.xyz>".to_string(),
+                attachments: vec![smtpilot_domain::EmailAttachmentInput {
+                    filename: "invoice.pdf".to_string(),
+                    content_type: "application/pdf".to_string(),
+                    content: b"%PDF-1.4 test payload".to_vec(),
+                }],
+            })
+            .unwrap();
+
+        assert!(composed.raw_rfc822.contains("Content-Disposition: attachment"));
+        assert!(composed.raw_rfc822.contains("invoice.pdf"));
+        assert!(composed.raw_rfc822.contains("application/pdf"));
+
+        let signed = signer
+            .sign_message(
+                &composed.raw_rfc822,
+                "smart-space.xyz",
+                "smtpilot1",
+                &key_pair.private_key_pem,
+            )
+            .unwrap();
+        assert!(signed.contains("DKIM-Signature:"));
     }
 }

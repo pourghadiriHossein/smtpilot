@@ -3,12 +3,8 @@
 This file serves as the definitive architectural reference for any AI agent working in `/home/pourghadirihossein/Desktop/smtpilot`. Read this file at the start of every task and update it at the end of every task.
 
 ## 📦 Domain Entities
-- `Tenant` (`tenants`)
-- `ApiKey` (`api_keys`)
 - `IpPool` (`ip_pools`)
 - `SendingIp` (`sending_ips`)
-- `SendingDomain` (`sending_domains`)
-- `EmailMessage` (`email_messages`)
 - `Suppression` (`suppressions`)
 - `WebhookEndpoint` (`webhook_endpoints`)
 - `InboundEvent` (`inbound_events`)
@@ -21,10 +17,12 @@ This file serves as the definitive architectural reference for any AI agent work
 - `ManagedDomain` (`domains`, `domain_dns_records`)
 - `MailAccount` (`mail_accounts`)
 - `MailLog` (`mail_logs`)
+- `Server` (`servers`)
+- `Media` (`media`)
 
 ## 🚀 API Endpoints (`/api/v1`)
 - `Health`: `GET /api/v1/health`
-- `Auth`: `POST /api/v1/auth/login`, `POST /api/v1/auth/forgot-password`, `GET|PATCH /api/v1/auth/me`, `POST /api/v1/auth/change-password`
+- `Auth`: `POST /api/v1/auth/login`, `POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password`, `POST /api/v1/auth/send-verify-email`, `POST /api/v1/auth/verify-email`, `POST /api/v1/auth/request-password-change-code`, `GET|PATCH /api/v1/auth/me`, `POST /api/v1/auth/change-password`
 - `Users (AGS)`: `GET|POST /api/v1/users`, `GET|PATCH|DELETE /api/v1/users/{id}`, `PUT /api/v1/users/{id}/access`
 - `Roles & Permissions (AGS)`: `GET|POST /api/v1/roles`, `GET|PATCH|DELETE /api/v1/roles/{id}`, `PUT /api/v1/roles/{id}/permissions`, `GET /api/v1/permissions`
 - `Settings`: `GET|POST /api/v1/settings`, `GET|PATCH|DELETE /api/v1/settings/{id}` (`ags`)
@@ -32,15 +30,12 @@ This file serves as the definitive architectural reference for any AI agent work
 - `MailAccounts`: `GET|POST /api/v1/mail-accounts`, `GET|PATCH|DELETE /api/v1/mail-accounts/{id}`, `GET|POST /api/v1/my-mail-accounts`, `PATCH|DELETE /api/v1/my-mail-accounts/{id}` (`mail`)
 - `MailSend`: `POST /api/v1/mail/send`, `GET /api/v1/mail/logs`, `GET /api/v1/mail/logs/{id}`, `POST /api/v1/my-mail/send`, `GET /api/v1/my-mail/logs` (`mail`)
 - `Dashboard`: `GET /api/v1/dashboard/stats`
-- `Tenants`: `GET|POST /api/v1/tenants`, `GET|PATCH|DELETE /api/v1/tenants/{id}`
-- `ApiKeys`: `GET|POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}`
 - `IpPools`: `GET|POST /api/v1/ip-pools`, `GET|PATCH|DELETE /api/v1/ip-pools/{id}`
 - `SendingIps`: `GET|POST /api/v1/sending-ips`, `GET|PATCH|DELETE /api/v1/sending-ips/{id}`, `POST /api/v1/sending-ips/{id}/check-reputation`, `POST /api/v1/sending-ips/scan-subnet`
-- `SendingDomains`: `GET|POST /api/v1/sending-domains`, `GET|PATCH|DELETE /api/v1/sending-domains/{id}`, `POST /api/v1/sending-domains/{id}/verify-dns`
-- `EmailMessages`: `GET|POST /api/v1/email-messages`, `GET /api/v1/email-messages/{id}`, `POST /api/v1/email-messages/preview-mime`
 - `Suppressions`: `GET|POST /api/v1/suppressions`, `DELETE /api/v1/suppressions/{id}`
 - `WebhookEndpoints`: `GET|POST /api/v1/webhook-endpoints`, `PATCH|DELETE /api/v1/webhook-endpoints/{id}`
 - `InboundEvents`: `GET|POST /api/v1/inbound-events`
+- `Server`: `GET /api/v1/server/status`, `POST /api/v1/server/setup/admin`, `GET|PATCH /api/v1/server`, `POST /api/v1/server/setup/{domain,verify-dns,issue-ssl,storage,verify-mail,send-verify-email,verify-email}`, `POST /api/v1/server/ssl/renew`, `GET /api/v1/server/mail-check`, `GET /api/v1/media/{id}`
 
 ## 📚 Documentation Map (`docs/`)
 - **Database (`docs/database/`)**:
@@ -50,6 +45,7 @@ This file serves as the definitive architectural reference for any AI agent work
   - [architecture_and_solid.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/architecture_and_solid.md)
   - [antispam_and_deliverability.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/antispam_and_deliverability.md)
   - [inbound_bounce_and_fbl.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/inbound_bounce_and_fbl.md)
+  - [s3_and_stalwart_storage.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/s3_and_stalwart_storage.md)
   - [deployment_and_installer.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/deployment_and_installer.md)
   - [local_dev_and_migrations.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/local_dev_and_migrations.md)
   - [query_and_result_builder.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/technical/query_and_result_builder.md)
@@ -57,6 +53,41 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **`withoutSuperAdmin` Boot State, `media` Table, Storage Wizard Step, & 10-Min Email OTP Flows (2026-12-06)**:
+  - Added migration `backend/migrations/20261206000001_AddWithoutSuperAdminAndMediaTable.sql` adding `without_super_admin` to `servers.status`, `servers.storage_disk`, the `media` table (`id`, `disk`, `object_key`, `original_name`, `extension`, `mime_type`, `size`, `checksum`, `meta`, `created_at`, `updated_at`, `deleted_at`), and `domains.bimi_media_id` FK.
+  - Added `Media` entity, `MediaRepository`, `CodeRepository`, `ServerStatus::WithoutSuperAdmin`, and `ObjectStorage::{test_s3_connection, write_local, read_local}` across `smtpilot-domain` & `smtpilot-infrastructure` (`PgStore`, `InMemoryStore`, `S3ObjectStorage`, `NoopObjectStorage`).
+  - Updated `AuthService` with 10-minute OTP generation/verification & 10-minute active-code cooldown (`send_verify_email`, `verify_email`, verified-only `forgot_password` + `reset_password`, `request_password_change_code`, OTP-based `change_own_password`).
+  - Extended `ServerService` & `ServerSetupWizard.tsx` to 7 steps (`withoutSuperAdmin` -> Super Admin creation -> redirect `/` -> Domain -> DNS -> SSL -> Storage (`local` vs `s3` with live SigV4 `HEAD` test) -> Mail/Port 25 -> Admin Email OTP verification -> `active`).
+  - Added `GET /api/v1/media/{id}` for local & S3 media serving/redirection (BIMI SVG), `mediaLink` (`build_media_link`) serialized directly below `bimiMediaId` on `ManagedDomain` responses, wired `MediaRepository` into `ManagedDomainService` and `MailSendService`, and updated `App.tsx`, `AuthPage.tsx` (`/reset-password`), `UserDashboard.tsx`, `ManagedDomainsPanel.tsx`, `routes.ts`, and `messages.json` (bringing registry to `92` endpoints / `59` permissions).
+- **`servers` Single-Row Table, 5-Step Setup Wizard (`init` -> `active` / `inactive`), Internal Certbot SSL & Server Settings Panel (2026-12-05)**:
+  - Added migration `backend/migrations/20261205000002_CreateServersTable.sql` creating `servers` (`status`: `init`/`active`/`inactive`, `domain`, `mail_hostname`, `ipv4`, `ipv6`, `enforce_domain_only`, `ssl_status`, `ssl_certbot_email`, `ssl_privkey_path`, `ssl_fullchain_path`, `ssl_expires_at`, `meta` with `steps`) and soft-deleting obsolete `dns`/`ssl`/unused settings. Cleaned `backend/registries/settings.json`.
+  - Added `ServerStatus`, `ServerSslStatus`, `Server`, `ServerRepository`, `ServerProbe`, and `CertbotIssueResult.expires_at` (`certbot.rs` reads `openssl x509 -enddate`), implemented `PgStore` (`postgres/servers.rs`), `InMemoryStore`, and `SystemServerProbe`/`StubServerProbe` (`server_probe.rs`).
+  - Added `ServerService` (`server_service.rs`) and 10 endpoints in `controllers/server.rs` (`84` endpoints, `59` permissions), wired `ServerRepository` into `AuthService` (blocking non-admin login/registration when `server.status != active`), `ManagedDomainService` (reading server domain/IPs & internal-only SSL), and `MailSendService`, and bypassed `/api/v1/server/status` in `host_enforcement_middleware`.
+  - Added `ServerSetupWizard.tsx`, `ServerSettingsPanel.tsx`, `App.tsx` `init` gating, `AuthPage.tsx` `inactive`/`init` notices, **Server Settings** nav item above **System Settings** in `AdminDashboard.tsx`, and removed `dns`/`ssl` tabs from `SettingsPanel.tsx`.
+- **S3-Compatible Object Storage (SigV4), Large Attachment Offload & BIMI Upload (2026-12-05)**:
+  - Added `ObjectStorage` trait (`smtpilot-domain/src/services.rs`), pure-Rust AWS SigV4 `S3ObjectStorage` + `NoopObjectStorage` (`smtpilot-infrastructure/src/s3_storage.rs`), and 8 runtime `mail.s3_*` settings in `backend/registries/settings.json`.
+  - Wired `ObjectStorage` into `MailSendService` (offloading attachments >15 MB up to 50 MB as 7-day S3 presigned download links) and `ManagedDomainService` (`POST /api/v1/my-domains/bimi-logo` for `.svg` BIMI logo upload, bringing registry to `74` endpoints / `57` permissions), plus `MailSendPanel.tsx`, `ManagedDomainsPanel.tsx`, and `docs/technical/s3_and_stalwart_storage.md`.
+- **In-Memory Email Attachments (15 MB) & Optional BIMI DNS Record (2026-12-05)**:
+  - Added `EmailAttachmentInput` (`smtpilot-domain`), `mail_builder::MessageBuilder::attachment` support (`StalwartMimeComposer` in `mime_dkim.rs`), `EmailAttachmentDto` + `attachments` in `SendMailboxEmailDto`, 10-file / 15 MB decoded validation in `MailSendService`, `DefaultBodyLimit::max(25 MB)` in `smtpilot-api`, and a multi-file attachment picker in `MailSendPanel.tsx` (strictly in-memory; zero disk/DB storage).
+  - Added optional `bimiLogoUrl` / `bimiVmcUrl` to `CreateMyDomainDto`, `ManagedDomainService::create_user_domain` (`default._bimi.<domain>` `TXT` record with `purpose = "bimi"` and `dns_record_matches` support), and a collapsible BIMI section in `ManagedDomainsPanel.tsx`.
+- **Real HMAC-SHA256 Webhook Delivery & Bilingual Suppression/Webhook UI (2026-12-05)**:
+  - Added `WebhookDeliveryPayload` and `WebhookDispatcher` trait in `smtpilot-domain/src/services.rs`, implemented `HttpWebhookDispatcher` (pure-Rust RFC 2104 HMAC-SHA256 `X-SMTPilot-Signature: sha256=...` + `X-SMTPilot-Event` HTTP POST via `reqwest`) and `NoopWebhookDispatcher` in `smtpilot-infrastructure/src/webhook_dispatcher.rs`.
+  - Wired `WebhookEndpointRepository` and `WebhookDispatcher` into `InboundBounceService::ingest` (`email_service.rs`, `state.rs`) so ingested bounces/FBLs notify matching active webhooks without blocking ingestion on delivery errors.
+  - Upgraded `/admin/suppressions` in `AdminDashboard.tsx` (`messages.json`, `api.ts`) with full Persian/English i18n, a manual suppression add form, webhook list + delete, and a dedicated Recent Inbound Events card.
+- **Centralized `_spf.<panel_domain>` SPF Delegation (2026-12-05)**:
+  - Updated `build_mail_dns_records` and `dns_record_matches` in `managed_domain_service.rs`: when `dns.panel_domain` is set, the platform domain generates a `_spf.<panel_domain>` `TXT` record (`purpose = "spf_include"`) containing all `ip4`/`ip6` sending IPs and references `include:_spf.<panel_domain>` in its root SPF, while user domains receive `v=spf1 mx include:_spf.<panel_domain> ~all` (falling back to inline `ip4`/`ip6` when `panel_domain` is unset).
+- **Legacy Cleanup, Multi-IP DNS Records & Server IP Scanner UX (2026-12-05)**:
+  - Added migration `backend/migrations/20261205000001_DropLegacyTenantAndDispatchTables.sql` dropping legacy `email_messages`, `sending_domains`, `api_keys`, and `tenants` tables plus `tenant_id` columns on `suppressions`, `webhook_endpoints`, and `inbound_events` (replaced with global `uq_suppressions_email_active`). Removed `EmailDispatchService`, `TenantService`, `ApiKeyService`, `SendingDomainService`, their repositories, controllers, and frontend types/APIs; re-extracted `backend/registries/` to `73` endpoints and `57` permissions.
+  - Updated `ManagedDomainService` (`build_mail_dns_records` in `managed_domain_service.rs`) to inject `SendingIpRepository`, emit `mail_host_a`/`mail_host_aaaa` and per-IP `mta_host` `A` records for active/warming-up `SendingIp`s, and include all active/warming-up `SendingIp` IPv4s in the generated `SPF` TXT record (`v=spf1 mx a:... ip4:... ~all`).
+  - Updated `AdminDashboard.tsx` (`ips` tab) to load `dns.server_ipv4` from settings + registered `sendingIps`, replace the manual IP text input with a server IP `<select>` (with custom option + `EHLO`/`dailyLimit` helper hints), and replace the manual subnet range scan with a 1-click **Scan Server IPs** action.
+- **Stream-Based IP Pool Selection in `MailSendService` & IP Pool UI (2026-12-05)**:
+  - Added optional `streamType` (`transactional` | `marketing`) to `SendMailboxEmailDto` and wired `IpPoolRepository` + `SendingIpRepository` into `MailSendService` (`mail_send_service.rs` & `state.rs`) to select a healthy IP (with warm-up capacity and zero blacklist hits) from the matching pool and increment `sent_today`, falling back gracefully to `dns.server_ipv4` / `dns.mail_hostname` when no IPs are registered for that stream.
+  - Added IP Pool creation (`transactional` / `marketing`), Sending IP registration in `AdminDashboard.tsx`, and a Delivery Stream selector in `MailSendPanel.tsx` (`messages.json`).
+- **Suppression Enforcement in `MailSendService` (2026-12-05)**:
+  - Added `SuppressionRepository::is_suppressed_any(&self, email)` in `smtpilot-domain` (implemented in `PgStore` and `InMemoryStore`) and wired `Arc<dyn SuppressionRepository>` into `MailSendService` (`smtpilot-application/src/mail_send_service.rs` & `AppState::from_parts`), rejecting sends (`422`) to active suppressed recipients before MIME composition/dispatch.
+- **Sidebar Menu Order & Persisted Collapse State (2026-12-05)**:
+  - Moved Admin "System Settings" (`settings`) to the bottom of the sidebar navigation in `AdminDashboard.tsx` so it always remains last.
+  - Added `frontend/src/hooks/usePersistedToggle.ts` and updated all expandable sidebar submenus in `AdminDashboard.tsx` and `UserDashboard.tsx` to default to collapsed (`false`) while persisting the user's latest open/closed choice in `localStorage` (`smtpilot_menu_admin_domains`, `smtpilot_menu_admin_ags`, `smtpilot_menu_user_domains`, `smtpilot_menu_user_settings`).
 - **Static Root Asset Serving (`favicon.svg`) Fix (`smtpilot-api/src/lib.rs`) (2026-12-02)**:
   - Replaced `nest_service("/assets", ...)` + `fallback(serve_ssr_index_html)` with `ServeDir::new(dist_dir).append_index_html_on_directories(false).fallback(get(serve_ssr_index_html).with_state(state.clone()))` via `fallback_service(...)` so root static assets (`/favicon.svg`, `/assets/*`) are served with their real MIME types while `/` and SPA routes still receive SSR SEO meta injection.
 - **RFC 6376 `c=relaxed/relaxed` DKIM Canonicalization Fix (2026-12-02)**:

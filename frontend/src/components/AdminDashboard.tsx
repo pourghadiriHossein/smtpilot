@@ -27,6 +27,7 @@ import { DashboardShell } from "./DashboardShell";
 import { MailAccountsPanel } from "./MailAccountsPanel";
 import { MailSendPanel } from "./MailSendPanel";
 import { ManagedDomainsPanel } from "./ManagedDomainsPanel";
+import { ServerSettingsPanel } from "./ServerSettingsPanel";
 import { SettingsPanel } from "./SettingsPanel";
 import {
   ButtonSpinner,
@@ -37,6 +38,7 @@ import {
   TableSkeletonRows
 } from "./UiFeedback";
 import { createTranslator } from "../i18n";
+import { usePersistedToggle } from "../hooks/usePersistedToggle";
 import { translations, type Lang } from "../i18n/translations";
 import type { Theme } from "../hooks/useTheme";
 import type { AdminTab } from "../routing/routes";
@@ -46,12 +48,12 @@ type Tab = AdminTab;
 import type {
   DashboardStats,
   InboundEvent,
+  IpPool,
   IpReputationReport,
   MailLog,
   SendingIp,
   SettingCategory,
   Suppression,
-  Tenant,
   WebhookEndpoint
 } from "../types/api";
 
@@ -80,15 +82,16 @@ export function AdminDashboard({
 }: AdminDashboardProps) {
   const tab = activeTab;
   const setTab = (next: AdminTab) => onNavigateTab(next);
-  const [domainMenuOpen, setDomainMenuOpen] = useState(true);
-  const [agsMenuOpen, setAgsMenuOpen] = useState(true);
+  const [domainMenuOpen, toggleDomainMenu] = usePersistedToggle("smtpilot_menu_admin_domains", false);
+  const [agsMenuOpen, toggleAgsMenu] = usePersistedToggle("smtpilot_menu_admin_ags", false);
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [ipPools, setIpPools] = useState<IpPool[]>([]);
   const [sendingIps, setSendingIps] = useState<SendingIp[]>([]);
+  const [serverIps, setServerIps] = useState<string[]>([]);
   const [suppressions, setSuppressions] = useState<Suppression[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookEndpoint[]>([]);
   const [inboundEvents, setInboundEvents] = useState<InboundEvent[]>([]);
@@ -99,13 +102,24 @@ export function AdminDashboard({
   const [mailAccountsTotal, setMailAccountsTotal] = useState(0);
   const [mailLogsTotal, setMailLogsTotal] = useState(0);
 
-  const [scanStart, setScanStart] = useState("46.209.12.18");
-  const [scanEnd, setScanEnd] = useState("46.209.12.26");
   const [scanReports, setScanReports] = useState<IpReputationReport[]>([]);
+
+  const [newPoolName, setNewPoolName] = useState("");
+  const [newPoolStream, setNewPoolStream] = useState<"transactional" | "marketing">("transactional");
+  const [newIpPoolId, setNewIpPoolId] = useState("");
+  const [selectedIpOption, setSelectedIpOption] = useState("__custom__");
+  const [newIpAddress, setNewIpAddress] = useState("");
+  const [newIpEhlo, setNewIpEhlo] = useState("");
+  const [newIpDailyLimit, setNewIpDailyLimit] = useState("500");
 
   const [rawBounce, setRawBounce] = useState(
     "From: mailer-daemon@mx.google.com\r\nTo: bounce@mail.icot.ir\r\nSubject: Delivery Status Notification (Failure)\r\n\r\n550 5.1.1 The email account dead-box@example.org does not exist."
   );
+  const [newSupEmail, setNewSupEmail] = useState("");
+  const [newSupReason, setNewSupReason] = useState<
+    "manual" | "hardBounce" | "spamComplaint" | "unsubscribe"
+  >("manual");
+  const [newSupDetail, setNewSupDetail] = useState("");
   const [newWebhookUrl, setNewWebhookUrl] = useState("");
 
   const t = translations[lang];
@@ -114,9 +128,9 @@ export function AdminDashboard({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [s, tn, sIps, sups, whs, inb, domRes, accRes, logRes, usrRes] = await Promise.all([
+      const [s, poolsRes, sIps, sups, whs, inb, domRes, accRes, logRes, usrRes, serverRes] = await Promise.all([
         api.getStats(),
-        api.listTenants(),
+        api.listIpPools(),
         api.listSendingIps(),
         api.listSuppressions(),
         api.listWebhooks(),
@@ -124,11 +138,27 @@ export function AdminDashboard({
         api.listManagedDomains({ page: 1, perPage: 100 }),
         api.listMailAccounts({ page: 1, perPage: 1 }),
         api.listMailLogs({ page: 1, perPage: 10 }),
-        api.listUsers({ page: 1, perPage: 1 })
+        api.listUsers({ page: 1, perPage: 1 }),
+        api.getServer().catch(() => null)
       ]);
       setStats(s.stats);
-      setTenants(tn.tenants);
+      setIpPools(poolsRes.ipPools);
+      if (poolsRes.ipPools.length > 0 && !newIpPoolId) {
+        setNewIpPoolId(poolsRes.ipPools[0].id);
+      }
       setSendingIps(sIps.sendingIps);
+      const configuredIpRaw = serverRes?.server?.ipv4 ?? "";
+      const configuredIps = configuredIpRaw
+        .split(/[\s,]+/)
+        .map((ip) => ip.trim())
+        .filter(Boolean);
+      const mergedIps = Array.from(
+        new Set([...configuredIps, ...sIps.sendingIps.map((ip) => ip.ipAddress.trim()).filter(Boolean)])
+      );
+      setServerIps(mergedIps);
+      if (mergedIps.length > 0 && selectedIpOption === "__custom__" && !newIpAddress) {
+        setSelectedIpOption(mergedIps[0]);
+      }
       setSuppressions(sups.suppressions);
       setWebhooks(whs.webhookEndpoints);
       setInboundEvents(inb.inboundEvents);
@@ -154,14 +184,59 @@ export function AdminDashboard({
   const showOk = (text: string) => setNotice({ type: "ok", text });
   const showErr = (err: unknown) => setNotice({ type: "err", text: (err as Error).message });
 
-  const defaultTenantId = tenants[0]?.id ?? "";
-
-  const handleScanSubnet = async () => {
+  const handleScanServerIps = async () => {
+    if (serverIps.length === 0) return;
     setBusyAction("scan-subnet");
     try {
-      const res = await api.scanSubnet(scanStart, scanEnd);
-      setScanReports(res.reports);
-      showOk(`Scanned ${res.reports.length} IP addresses.`);
+      const results = await Promise.all(serverIps.map((ip) => api.scanSubnet(ip, ip)));
+      const mergedReports = results.flatMap((res) => res.reports);
+      setScanReports(mergedReports);
+      showOk(`Scanned ${mergedReports.length} IP addresses.`);
+    } catch (e) {
+      showErr(e);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCreateIpPool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPoolName.trim()) return;
+    setBusyAction("create-pool");
+    try {
+      const res = await api.createIpPool({
+        name: newPoolName.trim(),
+        streamType: newPoolStream
+      });
+      setNewPoolName("");
+      setNewIpPoolId(res.ipPool.id);
+      showOk(`IP pool '${res.ipPool.name}' created.`);
+      await loadAll();
+    } catch (e) {
+      showErr(e);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCreateSendingIp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const poolId = newIpPoolId || ipPools[0]?.id;
+    const ipToRegister =
+      selectedIpOption === "__custom__" ? newIpAddress.trim() : selectedIpOption.trim();
+    if (!poolId || !ipToRegister || !newIpEhlo.trim()) return;
+    setBusyAction("create-sending-ip");
+    try {
+      await api.createSendingIp({
+        ipPoolId: poolId,
+        ipAddress: ipToRegister,
+        ehloHostname: newIpEhlo.trim(),
+        dailyLimit: Number(newIpDailyLimit) || 500
+      });
+      setNewIpAddress("");
+      setNewIpEhlo("");
+      showOk("Sending IP registered.");
+      await loadAll();
     } catch (e) {
       showErr(e);
     } finally {
@@ -183,10 +258,9 @@ export function AdminDashboard({
   };
 
   const handleSimulateBounce = async () => {
-    if (!defaultTenantId) return;
     setBusyAction("simulate-bounce");
     try {
-      const res = await api.simulateBounce({ tenantId: defaultTenantId, rawEmail: rawBounce });
+      const res = await api.simulateBounce({ rawEmail: rawBounce });
       showOk(`Parsed ${res.inboundEvent.eventType} for ${res.inboundEvent.recipientEmail}`);
       await loadAll();
     } catch (e) {
@@ -208,13 +282,46 @@ export function AdminDashboard({
     }
   };
 
+  const handleAddSuppression = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSupEmail.trim()) return;
+    setBusyAction("create-suppression");
+    try {
+      await api.createSuppression({
+        email: newSupEmail.trim(),
+        reason: newSupReason,
+        detail: newSupDetail.trim() || undefined
+      });
+      setNewSupEmail("");
+      setNewSupDetail("");
+      showOk("Recipient added to suppression list.");
+      await loadAll();
+    } catch (e) {
+      showErr(e);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleCreateWebhook = async () => {
-    if (!defaultTenantId) return;
+    if (!newWebhookUrl.trim()) return;
     setBusyAction("create-webhook");
     try {
-      await api.createWebhook({ tenantId: defaultTenantId, url: newWebhookUrl });
+      await api.createWebhook({ url: newWebhookUrl.trim() });
       setNewWebhookUrl("");
       showOk("Webhook created.");
+      await loadAll();
+    } catch (e) {
+      showErr(e);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDeleteWebhook = async (id: string) => {
+    setBusyAction(`delete-webhook-${id}`);
+    try {
+      await api.deleteWebhook(id);
       await loadAll();
     } catch (e) {
       showErr(e);
@@ -226,8 +333,7 @@ export function AdminDashboard({
   const navItems: { id: Tab; label: string; icon: JSX.Element }[] = [
     { id: "overview", label: t.nav.overview, icon: <Activity className="w-4 h-4" /> },
     { id: "ips", label: t.nav.ips, icon: <Server className="w-4 h-4" /> },
-    { id: "suppressions", label: t.nav.suppressions, icon: <ShieldAlert className="w-4 h-4" /> },
-    { id: "settings", label: t.nav.settings, icon: <SettingsIcon className="w-4 h-4" /> }
+    { id: "suppressions", label: t.nav.suppressions, icon: <ShieldAlert className="w-4 h-4" /> }
   ];
 
   const cardCls =
@@ -270,7 +376,7 @@ export function AdminDashboard({
             <div className="pt-1">
               {!collapsed && (
                 <button
-                  onClick={() => setDomainMenuOpen((prev) => !prev)}
+                  onClick={toggleDomainMenu}
                   className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
                     tab === "managed-domains" || tab === "mail-accounts" || tab === "mail-send"
                       ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
@@ -347,7 +453,7 @@ export function AdminDashboard({
             <div className="pt-1">
               {!collapsed && (
                 <button
-                  onClick={() => setAgsMenuOpen((prev) => !prev)}
+                  onClick={toggleAgsMenu}
                   className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
                     tab.startsWith("ags-")
                       ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
@@ -401,6 +507,42 @@ export function AdminDashboard({
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* Server Settings (above System Settings) */}
+            <div className="pt-1">
+              <button
+                onClick={() => go("server")}
+                title={collapsed ? tr("serverSettingsNav") : undefined}
+                className={`w-full flex items-center ${
+                  collapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3.5 py-2.5"
+                } rounded-xl text-sm font-medium transition cursor-pointer ${
+                  tab === "server"
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                }`}
+              >
+                <Server className="w-4 h-4" />
+                {!collapsed && <span className="truncate">{tr("serverSettingsNav")}</span>}
+              </button>
+            </div>
+
+            {/* System Settings (always last) */}
+            <div className="pt-1">
+              <button
+                onClick={() => go("settings")}
+                title={collapsed ? t.nav.settings : undefined}
+                className={`w-full flex items-center ${
+                  collapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3.5 py-2.5"
+                } rounded-xl text-sm font-medium transition cursor-pointer ${
+                  tab === "settings"
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                }`}
+              >
+                <SettingsIcon className="w-4 h-4" />
+                {!collapsed && <span className="truncate">{t.nav.settings}</span>}
+              </button>
             </div>
           </nav>
         );
@@ -629,30 +771,172 @@ export function AdminDashboard({
           <div className="space-y-6">
             <h2 className="text-2xl font-bold">{t.ips.title}</h2>
 
+            {/* IP Pools (OTP vs Marketing) */}
             <div className={`${cardCls} space-y-4`}>
-              <h3 className="font-semibold">{t.ips.scanTitle}</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <h3 className="font-semibold">{tr("ipPoolsTitle")}</h3>
+              <form onSubmit={handleCreateIpPool} className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <input
-                  value={scanStart}
-                  onChange={(e) => setScanStart(e.target.value)}
-                  placeholder={t.ips.startIp}
-                  className={`${inputCls} font-mono`}
+                  required
+                  value={newPoolName}
+                  onChange={(e) => setNewPoolName(e.target.value)}
+                  placeholder={tr("poolNamePlaceholder")}
+                  className={inputCls}
                 />
-                <input
-                  value={scanEnd}
-                  onChange={(e) => setScanEnd(e.target.value)}
-                  placeholder={t.ips.endIp}
-                  className={`${inputCls} font-mono`}
-                />
+                <select
+                  value={newPoolStream}
+                  onChange={(e) =>
+                    setNewPoolStream(e.target.value as "transactional" | "marketing")
+                  }
+                  className={inputCls}
+                >
+                  <option value="transactional">{tr("streamTransactional")}</option>
+                  <option value="marketing">{tr("streamMarketing")}</option>
+                </select>
                 <button
-                  disabled={busyAction === "scan-subnet"}
-                  onClick={handleScanSubnet}
+                  type="submit"
+                  disabled={busyAction === "create-pool"}
                   className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-4 py-2 text-sm font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
+                  {busyAction === "create-pool" && <ButtonSpinner className="w-4 h-4" />}
+                  {tr("createPool")}
+                </button>
+              </form>
+
+              {ipPools.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {ipPools.map((pool) => (
+                    <div
+                      key={pool.id}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs ${innerCardCls}`}
+                    >
+                      <span className="font-semibold">{pool.name}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md font-mono text-[11px] ${
+                          pool.streamType === "transactional"
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        }`}
+                      >
+                        {pool.streamType}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Register Sending IP */}
+            {ipPools.length > 0 && (
+              <form onSubmit={handleCreateSendingIp} className={`${cardCls} space-y-4`}>
+                <h3 className="font-semibold">{tr("addSendingIpTitle")}</h3>
+                <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                  <select
+                    value={newIpPoolId || ipPools[0]?.id || ""}
+                    onChange={(e) => setNewIpPoolId(e.target.value)}
+                    className={inputCls}
+                  >
+                    {ipPools.map((pool) => (
+                      <option key={pool.id} value={pool.id}>
+                        {pool.name} ({pool.streamType})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="space-y-2">
+                    <select
+                      value={selectedIpOption}
+                      onChange={(e) => setSelectedIpOption(e.target.value)}
+                      className={`${inputCls} font-mono`}
+                      dir="ltr"
+                    >
+                      {serverIps.length === 0 && (
+                        <option value="__custom__">{tr("selectServerIp")}</option>
+                      )}
+                      {serverIps.map((ip) => (
+                        <option key={ip} value={ip}>
+                          {ip}
+                        </option>
+                      ))}
+                      <option value="__custom__">{tr("customIpOption")}</option>
+                    </select>
+                    {selectedIpOption === "__custom__" && (
+                      <input
+                        required
+                        value={newIpAddress}
+                        onChange={(e) => setNewIpAddress(e.target.value)}
+                        placeholder="193.151.153.191"
+                        className={`${inputCls} font-mono`}
+                        dir="ltr"
+                      />
+                    )}
+                  </div>
+                  <input
+                    required
+                    value={newIpEhlo}
+                    onChange={(e) => setNewIpEhlo(e.target.value)}
+                    placeholder={tr("ehloHostnamePlaceholder")}
+                    className={`${inputCls} font-mono`}
+                    dir="ltr"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={newIpDailyLimit}
+                    onChange={(e) => setNewIpDailyLimit(e.target.value)}
+                    placeholder={tr("dailyLimitPlaceholder")}
+                    className={`${inputCls} font-mono`}
+                    dir="ltr"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busyAction === "create-sending-ip"}
+                    className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-4 py-2 text-sm font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {busyAction === "create-sending-ip" && <ButtonSpinner className="w-4 h-4" />}
+                    {tr("addSendingIp")}
+                  </button>
+                </div>
+                <div className="space-y-1 text-xs text-slate-500 dark:text-slate-400">
+                  <p>{tr("ehloHelpHint")}</p>
+                  <p>{tr("dailyLimitHelpHint")}</p>
+                </div>
+              </form>
+            )}
+
+            <div className={`${cardCls} space-y-4`}>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold">{tr("scanServerIps")}</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    {tr("scanServerIpsDesc")}
+                  </p>
+                </div>
+                <button
+                  disabled={busyAction === "scan-subnet" || serverIps.length === 0}
+                  onClick={handleScanServerIps}
+                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-4 py-2 text-sm font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+                >
                   {busyAction === "scan-subnet" && <ButtonSpinner className="w-4 h-4" />}
-                  {t.ips.runScan}
+                  {tr("scanServerIps")}
                 </button>
               </div>
+              {serverIps.length === 0 ? (
+                <p className="text-xs text-amber-600 dark:text-amber-300">
+                  {tr("noServerIpsConfigured")}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {serverIps.map((ip) => (
+                    <span
+                      key={ip}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-mono text-slate-700 dark:text-slate-200"
+                      dir="ltr"
+                    >
+                      {ip}
+                    </span>
+                  ))}
+                </div>
+              )}
               {scanReports.length > 0 && (
                 <>
                   {/* Mobile Card View */}
@@ -712,17 +996,24 @@ export function AdminDashboard({
               {loading && sendingIps.length === 0 ? (
                 <ListSkeletonRows rows={4} />
               ) : (
-                sendingIps.map((ip) => (
+                sendingIps.map((ip) => {
+                  const pool = ipPools.find((p) => p.id === ip.ipPoolId);
+                  return (
                   <div
                     key={ip.id}
                     className={`flex flex-wrap items-center justify-between gap-3 p-4 ${innerCardCls}`}
                   >
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono font-bold">{ip.ipAddress}</span>
                         <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
                           ({ip.ehloHostname})
                         </span>
+                        {pool && (
+                          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                            {pool.name} · {pool.streamType}
+                          </span>
+                        )}
                         <span
                           className={`px-2 py-0.5 rounded-md text-xs ${
                             ip.status === "blacklisted"
@@ -754,7 +1045,8 @@ export function AdminDashboard({
                       {t.ips.checkNow}
                     </button>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -767,14 +1059,18 @@ export function AdminDashboard({
 
             <div className={`${cardCls} space-y-3`}>
               <div className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="w-4 h-4 text-amber-500 dark:text-amber-400" /> Simulate
-                Inbound DSN Bounce / FBL (Port 25 Parser)
+                <AlertTriangle className="w-4 h-4 text-amber-500 dark:text-amber-400" />
+                {tr("simulateBounceTitle")}
               </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {tr("simulateBounceDesc")}
+              </p>
               <textarea
                 rows={4}
                 value={rawBounce}
                 onChange={(e) => setRawBounce(e.target.value)}
                 className={`w-full ${inputCls} text-xs font-mono`}
+                dir="ltr"
               />
               <button
                 disabled={busyAction === "simulate-bounce"}
@@ -782,15 +1078,60 @@ export function AdminDashboard({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {busyAction === "simulate-bounce" && <ButtonSpinner className="w-4 h-4" />}
-                Ingest Bounce &amp; Auto-Suppress
+                {tr("ingestBounceBtn")}
               </button>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <div className={`${cardCls} space-y-3`}>
-                <h3 className="font-semibold">Suppression List ({suppressions.length})</h3>
+                <h3 className="font-semibold">
+                  {tr("suppressionListTitle")} ({suppressions.length})
+                </h3>
+                <form onSubmit={handleAddSuppression} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="email"
+                    required
+                    value={newSupEmail}
+                    onChange={(e) => setNewSupEmail(e.target.value)}
+                    placeholder={tr("addSuppressionEmailPlaceholder")}
+                    className={`${inputCls} text-xs font-mono`}
+                    dir="ltr"
+                  />
+                  <select
+                    value={newSupReason}
+                    onChange={(e) =>
+                      setNewSupReason(
+                        e.target.value as "manual" | "hardBounce" | "spamComplaint" | "unsubscribe"
+                      )
+                    }
+                    className={`${inputCls} text-xs`}
+                  >
+                    <option value="manual">{tr("reasonManual")}</option>
+                    <option value="hardBounce">{tr("reasonHardBounce")}</option>
+                    <option value="spamComplaint">{tr("reasonSpamComplaint")}</option>
+                    <option value="unsubscribe">{tr("reasonUnsubscribe")}</option>
+                  </select>
+                  <input
+                    value={newSupDetail}
+                    onChange={(e) => setNewSupDetail(e.target.value)}
+                    placeholder={tr("addSuppressionDetailPlaceholder")}
+                    className={`${inputCls} text-xs`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={busyAction === "create-suppression"}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {busyAction === "create-suppression" && <ButtonSpinner className="w-3.5 h-3.5" />}
+                    {tr("addSuppressionBtn")}
+                  </button>
+                </form>
                 {loading && suppressions.length === 0 ? (
                   <ListSkeletonRows rows={3} />
+                ) : suppressions.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {tr("noSuppressionsYet")}
+                  </p>
                 ) : (
                   suppressions.map((s) => (
                     <div
@@ -798,9 +1139,12 @@ export function AdminDashboard({
                       className={`flex items-center justify-between p-3 text-xs ${innerCardCls}`}
                     >
                       <div>
-                        <div className="font-mono font-semibold">{s.email}</div>
+                        <div className="font-mono font-semibold" dir="ltr">
+                          {s.email}
+                        </div>
                         <div className="text-slate-500 dark:text-slate-400">
-                          {s.reason} · {s.detail}
+                          {s.reason}
+                          {s.detail ? ` · ${s.detail}` : ""}
                         </div>
                       </div>
                       <button
@@ -811,7 +1155,7 @@ export function AdminDashboard({
                         {busyAction === `delete-suppression-${s.id}` && (
                           <ButtonSpinner className="w-3 h-3" />
                         )}
-                        Remove
+                        {tr("removeBtn")}
                       </button>
                     </div>
                   ))
@@ -820,15 +1164,19 @@ export function AdminDashboard({
 
               <div className={`${cardCls} space-y-3`}>
                 <div className="flex items-center gap-2 font-semibold">
-                  <Webhook className="w-4 h-4 text-emerald-500 dark:text-emerald-400" /> Webhooks (
-                  {webhooks.length})
+                  <Webhook className="w-4 h-4 text-emerald-500 dark:text-emerald-400" />
+                  {tr("webhooksTitle")} ({webhooks.length})
                 </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {tr("webhooksDesc")}
+                </p>
                 <div className="flex gap-2">
                   <input
                     value={newWebhookUrl}
                     onChange={(e) => setNewWebhookUrl(e.target.value)}
-                    placeholder="https://your-app.com/webhooks/smtpilot"
+                    placeholder={tr("webhookUrlPlaceholder")}
                     className={`flex-1 ${inputCls} text-xs font-mono`}
+                    dir="ltr"
                   />
                   <button
                     disabled={busyAction === "create-webhook"}
@@ -836,21 +1184,76 @@ export function AdminDashboard({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {busyAction === "create-webhook" && <ButtonSpinner />}
-                    Add
+                    {tr("addWebhookBtn")}
                   </button>
                 </div>
-                {inboundEvents.map((ev) => (
-                  <div key={ev.id} className={`p-3 text-xs ${innerCardCls}`}>
-                    <span className="font-semibold text-amber-600 dark:text-amber-300">
-                      {ev.eventType}
-                    </span>{" "}
-                    · <span className="font-mono">{ev.recipientEmail}</span>
-                    <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                      {ev.diagnosticCode}
+                {webhooks.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {tr("noWebhooksYet")}
+                  </p>
+                ) : (
+                  webhooks.map((wh) => (
+                    <div
+                      key={wh.id}
+                      className={`flex items-center justify-between gap-2 p-3 text-xs ${innerCardCls}`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono font-semibold truncate" dir="ltr">
+                          {wh.url}
+                        </div>
+                        <div className="text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px]">
+                            {tr("webhookActiveBadge")}
+                          </span>
+                          <span className="font-mono truncate" dir="ltr">
+                            {wh.events.join(", ")}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        disabled={busyAction === `delete-webhook-${wh.id}`}
+                        onClick={() => handleDeleteWebhook(wh.id)}
+                        className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:underline cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+                      >
+                        {busyAction === `delete-webhook-${wh.id}` && (
+                          <ButtonSpinner className="w-3 h-3" />
+                        )}
+                        {tr("removeBtn")}
+                      </button>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
+            </div>
+
+            <div className={`${cardCls} space-y-3`}>
+              <h3 className="font-semibold">
+                {tr("recentInboundEventsTitle")} ({inboundEvents.length})
+              </h3>
+              {inboundEvents.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {tr("noInboundEventsYet")}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {inboundEvents.map((ev) => (
+                    <div key={ev.id} className={`p-3 text-xs ${innerCardCls}`}>
+                      <span className="font-semibold text-amber-600 dark:text-amber-300">
+                        {ev.eventType}
+                      </span>{" "}
+                      ·{" "}
+                      <span className="font-mono" dir="ltr">
+                        {ev.recipientEmail}
+                      </span>
+                      {ev.diagnosticCode && (
+                        <div className="text-slate-500 dark:text-slate-400 mt-0.5" dir="ltr">
+                          {ev.diagnosticCode}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -891,6 +1294,14 @@ export function AdminDashboard({
                 ? "roles"
                 : "permissions"
             }
+            lang={lang}
+            onNotice={(type, text) => setNotice({ type, text })}
+          />
+        )}
+
+        {/* SERVER SETTINGS */}
+        {tab === "server" && (
+          <ServerSettingsPanel
             lang={lang}
             onNotice={(type, text) => setNotice({ type, text })}
           />

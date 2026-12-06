@@ -16,80 +16,10 @@
     },
     {
       "category": "general",
-      "title": "Maintenance Mode",
-      "key": "general.maintenance_mode",
-      "value": "false",
-      "meta": { "inputType": "boolean", "requiresRestart": false }
-    },
-    {
-      "category": "general",
       "title": "Allow One-Click Registration",
       "key": "general.allow_registration",
       "value": "true",
       "meta": { "inputType": "boolean", "requiresRestart": false }
-    },
-    {
-      "category": "dns",
-      "title": "Server Public IPv4",
-      "key": "dns.server_ipv4",
-      "value": null,
-      "meta": { "inputType": "text", "requiresRestart": false }
-    },
-    {
-      "category": "dns",
-      "title": "Server Public IPv6",
-      "key": "dns.server_ipv6",
-      "value": null,
-      "meta": { "inputType": "text", "requiresRestart": false }
-    },
-    {
-      "category": "dns",
-      "title": "Panel Domain",
-      "key": "dns.panel_domain",
-      "value": null,
-      "meta": { "inputType": "text", "requiresRestart": false }
-    },
-    {
-      "category": "dns",
-      "title": "Mail Server Hostname",
-      "key": "dns.mail_hostname",
-      "value": null,
-      "meta": { "inputType": "text", "requiresRestart": false }
-    },
-    {
-      "category": "dns",
-      "title": "Panel Access Mode",
-      "key": "dns.access_mode",
-      "value": "ip",
-      "meta": { "inputType": "select", "options": ["ip", "domain"], "requiresRestart": false }
-    },
-    {
-      "category": "dns",
-      "title": "Enforce Domain-Only Access",
-      "key": "dns.enforce_domain_only",
-      "value": "false",
-      "meta": { "inputType": "boolean", "requiresRestart": false }
-    },
-    {
-      "category": "dns",
-      "title": "Panel Protocol",
-      "key": "dns.protocol",
-      "value": "http",
-      "meta": { "inputType": "select", "options": ["http", "https"], "requiresRestart": false }
-    },
-    {
-      "category": "dns",
-      "title": "Panel Domain Locked",
-      "key": "dns.panel_domain_locked",
-      "value": "false",
-      "meta": { "inputType": "boolean", "readonly": true, "requiresRestart": false }
-    },
-    {
-      "category": "dns",
-      "title": "Last NS Verified At",
-      "key": "dns.last_ns_verified_at",
-      "value": null,
-      "meta": { "inputType": "datetime", "readonly": true, "requiresRestart": false }
     },
     {
       "category": "seo",
@@ -134,48 +64,6 @@
       "meta": { "inputType": "text", "requiresRestart": false }
     },
     {
-      "category": "ssl",
-      "title": "SSL Mode",
-      "key": "ssl.mode",
-      "value": "external",
-      "meta": { "inputType": "select", "options": ["external", "internal"], "requiresRestart": false }
-    },
-    {
-      "category": "ssl",
-      "title": "SSL Certificate Status",
-      "key": "ssl.status",
-      "value": "invalid",
-      "meta": { "inputType": "text", "readonly": true, "requiresRestart": false }
-    },
-    {
-      "category": "ssl",
-      "title": "Certbot Contact Email",
-      "key": "ssl.certbot_email",
-      "value": null,
-      "meta": { "inputType": "email", "requiresRestart": false }
-    },
-    {
-      "category": "ssl",
-      "title": "SSL Private Key Path",
-      "key": "ssl.privkey_path",
-      "value": null,
-      "meta": { "inputType": "text", "readonly": true, "requiresRestart": false }
-    },
-    {
-      "category": "ssl",
-      "title": "SSL Fullchain Certificate Path",
-      "key": "ssl.fullchain_path",
-      "value": null,
-      "meta": { "inputType": "text", "readonly": true, "requiresRestart": false }
-    },
-    {
-      "category": "ssl",
-      "title": "SSL Auto Renew",
-      "key": "ssl.auto_renew",
-      "value": "true",
-      "meta": { "inputType": "boolean", "requiresRestart": false }
-    },
-    {
       "category": "security",
       "title": "OTP Expiry (Minutes)",
       "key": "security.otp_expiry_minutes",
@@ -198,24 +86,10 @@
     },
     {
       "category": "mail",
-      "title": "Default Tenant Daily Quota",
-      "key": "mail.default_daily_quota",
-      "value": "10000",
-      "meta": { "inputType": "number", "requiresRestart": false }
-    },
-    {
-      "category": "mail",
       "title": "Default Sender Name",
       "key": "mail.default_sender_name",
       "value": "smtpilot Mailer",
       "meta": { "inputType": "text", "requiresRestart": false }
-    },
-    {
-      "category": "mail",
-      "title": "Dry-Run Delivery Mode",
-      "key": "mail.dry_run_mode",
-      "value": "true",
-      "meta": { "inputType": "boolean", "requiresRestart": false }
     },
     {
       "category": "mail",
@@ -259,6 +133,63 @@
       "value": null,
       "isSecret": true,
       "meta": { "inputType": "password", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "S3 Storage Enabled",
+      "key": "mail.s3_enabled",
+      "value": "false",
+      "meta": { "inputType": "boolean", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "S3 Endpoint URL",
+      "key": "mail.s3_endpoint",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "S3 Region",
+      "key": "mail.s3_region",
+      "value": "us-east-1",
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "S3 Bucket Name",
+      "key": "mail.s3_bucket",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "S3 Access Key",
+      "key": "mail.s3_access_key",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "S3 Secret Key",
+      "key": "mail.s3_secret_key",
+      "value": null,
+      "isSecret": true,
+      "meta": { "inputType": "password", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "S3 Public Base URL",
+      "key": "mail.s3_public_base_url",
+      "value": null,
+      "meta": { "inputType": "text", "requiresRestart": false }
+    },
+    {
+      "category": "mail",
+      "title": "S3 Force Path-Style URLs",
+      "key": "mail.s3_force_path_style",
+      "value": "true",
+      "meta": { "inputType": "boolean", "requiresRestart": false }
     },
     {
       "category": "notifications",

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { createTranslator } from "../i18n";
 import { translations, type Lang } from "../i18n/translations";
+import { usePersistedToggle } from "../hooks/usePersistedToggle";
 import type { Theme } from "../hooks/useTheme";
 import type { UserTab } from "../routing/routes";
 import { api } from "../services/api";
@@ -73,8 +74,8 @@ export function UserDashboard({
 
   const tab = activeTab;
   const setTab = (next: UserTab) => onNavigateTab(next);
-  const [domainMenuOpen, setDomainMenuOpen] = useState(true);
-  const [settingsMenuOpen, setSettingsMenuOpen] = useState(true);
+  const [domainMenuOpen, toggleDomainMenu] = usePersistedToggle("smtpilot_menu_user_domains", false);
+  const [settingsMenuOpen, toggleSettingsMenu] = usePersistedToggle("smtpilot_menu_user_settings", false);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Live overview summary
@@ -92,8 +93,16 @@ export function UserDashboard({
   const [phone, setPhone] = useState(user.phone ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
 
-  // Change password form state
-  const [currentPassword, setCurrentPassword] = useState("");
+  // Email verification OTP state
+  const [verifyCode, setVerifyCode] = useState("");
+  const [sendingVerifyCode, setSendingVerifyCode] = useState(false);
+  const [verifyingEmail, setVerifyingEmail] = useState(false);
+  const [verifySentDebug, setVerifySentDebug] = useState<string | null>(null);
+
+  // Change password form state (OTP-based)
+  const [pwCode, setPwCode] = useState("");
+  const [sendingPwCode, setSendingPwCode] = useState(false);
+  const [pwDebugCode, setPwDebugCode] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
@@ -169,14 +178,66 @@ export function UserDashboard({
     }
   };
 
+  const handleSendVerifyEmail = async () => {
+    setNotice(null);
+    setSendingVerifyCode(true);
+    try {
+      const res = await api.sendVerifyEmail();
+      setVerifySentDebug(res.debugCode ?? null);
+      setNotice({
+        type: "ok",
+        text: tr("otpSentNotice", { email: res.email })
+      });
+    } catch (err) {
+      setNotice({ type: "err", text: (err as Error).message });
+    } finally {
+      setSendingVerifyCode(false);
+    }
+  };
+
+  const handleVerifyEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    if (!verifyCode.trim()) return;
+    setVerifyingEmail(true);
+    try {
+      const res = await api.verifyEmail(verifyCode.trim());
+      onUserUpdated(res.user);
+      setVerifyCode("");
+      setVerifySentDebug(null);
+      setNotice({ type: "ok", text: t.dashboard.verified });
+    } catch (err) {
+      setNotice({ type: "err", text: (err as Error).message });
+    } finally {
+      setVerifyingEmail(false);
+    }
+  };
+
+  const handleRequestPasswordCode = async () => {
+    setNotice(null);
+    setSendingPwCode(true);
+    try {
+      const res = await api.requestPasswordChangeCode();
+      setPwDebugCode(res.debugCode ?? null);
+      setNotice({
+        type: "ok",
+        text: tr("otpSentNotice", { email: res.email })
+      });
+    } catch (err) {
+      setNotice({ type: "err", text: (err as Error).message });
+    } finally {
+      setSendingPwCode(false);
+    }
+  };
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setNotice(null);
 
-    if (!currentPassword) {
+    if (!pwCode.trim()) {
       setNotice({
         type: "err",
-        text: tr("currentPasswordRequired")
+        text: tr("otpCodeLabel")
       });
       return;
     }
@@ -197,8 +258,13 @@ export function UserDashboard({
 
     setSavingPassword(true);
     try {
-      await api.changeMyPassword({ currentPassword, newPassword });
-      setCurrentPassword("");
+      await api.changeMyPassword({
+        code: pwCode.trim(),
+        newPassword,
+        confirmPassword
+      });
+      setPwCode("");
+      setPwDebugCode(null);
       setNewPassword("");
       setConfirmPassword("");
       setNotice({
@@ -266,7 +332,7 @@ export function UserDashboard({
               <div className="pt-1">
                 {!collapsed && (
                   <button
-                    onClick={() => setDomainMenuOpen((prev) => !prev)}
+                    onClick={toggleDomainMenu}
                     className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
                       tab === "my-domains" || tab === "my-mail-accounts" || tab === "my-mail-send"
                         ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
@@ -343,7 +409,7 @@ export function UserDashboard({
               <div className="pt-1">
                 {!collapsed && (
                   <button
-                    onClick={() => setSettingsMenuOpen((prev) => !prev)}
+                    onClick={toggleSettingsMenu}
                     className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
                       tab.startsWith("settings-")
                         ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
@@ -516,20 +582,58 @@ export function UserDashboard({
                   </div>
                 </div>
 
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      {t.dashboard.emailVerification}
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                        {t.dashboard.emailVerification}
+                      </div>
+                      <div className="font-semibold text-xs mt-1">
+                        {user.emailVerifyAt ? t.dashboard.verified : t.dashboard.unverified}
+                      </div>
                     </div>
-                    <div className="font-semibold text-xs mt-1">
-                      {user.emailVerifyAt ? t.dashboard.verified : t.dashboard.unverified}
-                    </div>
+                    <Mail
+                      className={`w-5 h-5 ${
+                        user.emailVerifyAt ? "text-emerald-500" : "text-slate-400"
+                      }`}
+                    />
                   </div>
-                  <Mail
-                    className={`w-5 h-5 ${
-                      user.emailVerifyAt ? "text-emerald-500" : "text-slate-400"
-                    }`}
-                  />
+                  {!user.emailVerifyAt && user.email && (
+                    <form onSubmit={handleVerifyEmail} className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={sendingVerifyCode}
+                          onClick={handleSendVerifyEmail}
+                          className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
+                        >
+                          {sendingVerifyCode && <ButtonSpinner className="w-3 h-3" />}
+                          {tr("sendOtpCodeBtn")}
+                        </button>
+                        {verifySentDebug && (
+                          <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                            dev: {verifySentDebug}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          value={verifyCode}
+                          onChange={(e) => setVerifyCode(e.target.value)}
+                          placeholder={tr("otpCodePlaceholder")}
+                          className={`${inputCls} font-mono`}
+                          dir="ltr"
+                        />
+                        <button
+                          type="submit"
+                          disabled={verifyingEmail || !verifyCode.trim()}
+                          className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-60 shrink-0"
+                        >
+                          {tr("verifyAccountEmailBtn")}
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
 
                 <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -820,46 +924,70 @@ export function UserDashboard({
                   {tr("changePassword")}
                 </h3>
 
-                <div className="space-y-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                      {tr("currentPassword")}
-                    </label>
-                    <input
-                      type="password"
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      placeholder="••••••"
-                      className={inputCls}
-                    />
+                {!user.emailVerifyAt ? (
+                  <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
+                    {tr("verifyEmailFirstNotice")}
                   </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={sendingPwCode}
+                        onClick={handleRequestPasswordCode}
+                        className="px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
+                      >
+                        {sendingPwCode && <ButtonSpinner className="w-3.5 h-3.5" />}
+                        {tr("requestPasswordCodeBtn")}
+                      </button>
+                      {pwDebugCode && (
+                        <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400">
+                          dev: {pwDebugCode}
+                        </span>
+                      )}
+                    </div>
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                      {tr("newPassword")}
-                    </label>
-                    <input
-                      type="password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder={tr("atLeast6Chars")}
-                      className={inputCls}
-                    />
-                  </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("otpCodeLabel")}
+                      </label>
+                      <input
+                        type="text"
+                        value={pwCode}
+                        onChange={(e) => setPwCode(e.target.value)}
+                        placeholder={tr("otpCodePlaceholder")}
+                        className={`${inputCls} font-mono tracking-widest`}
+                        dir="ltr"
+                      />
+                    </div>
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                      {tr("confirmNewPassword")}
-                    </label>
-                    <input
-                      type="password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder={tr("confirmNewPassword")}
-                      className={inputCls}
-                    />
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("newPassword")}
+                      </label>
+                      <input
+                        type="password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder={tr("atLeast6Chars")}
+                        className={inputCls}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("confirmNewPassword")}
+                      </label>
+                      <input
+                        type="password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder={tr("confirmNewPassword")}
+                        className={inputCls}
+                      />
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="pt-2 flex justify-end">
                   <button

@@ -90,7 +90,10 @@ impl DnsInspector for MockDnsInspector {
                 if let Some(base) = name.strip_prefix("_dmarc.") {
                     vec![format!("v=DMARC1; p=quarantine; rua=mailto:dmarc@{}", base)]
                 } else if !name.contains("._domainkey.") {
-                    vec![format!("v=spf1 mx a:mail.{} -all", name)]
+                    vec![format!(
+                        "v=spf1 mx a:mail.{} ip4:46.209.12.18 ip4:46.209.12.19 -all",
+                        name
+                    )]
                 } else {
                     Vec::new()
                 }
@@ -149,6 +152,7 @@ impl CertbotManager for MockCertbotManager {
             domain: input.domain.clone(),
             privkey_path: format!("/etc/letsencrypt/live/{}/privkey.pem", input.domain),
             fullchain_path: format!("/etc/letsencrypt/live/{}/fullchain.pem", input.domain),
+            expires_at: Some(chrono::Utc::now() + chrono::Duration::days(90)),
             output: format!("Successfully received certificate for {}", input.domain),
         })
     }
@@ -166,6 +170,12 @@ fn test_adapters() -> Adapters {
         password_hasher: Arc::new(Argon2PasswordHasher),
         token_service: Arc::new(Hs256TokenService::from_env()),
         certbot: Arc::new(MockCertbotManager::new()),
+        webhook_dispatcher: Arc::new(smtpilot_infrastructure::NoopWebhookDispatcher),
+        object_storage: Arc::new(smtpilot_infrastructure::NoopObjectStorage::default()),
+        server_probe: Arc::new(smtpilot_infrastructure::StubServerProbe::new(
+            Some("203.0.113.10"),
+            true,
+        )),
     }
 }
 
@@ -300,13 +310,13 @@ async fn patch_tri_state_validation_and_noop_updated_at() {
         let (status, created) = send_req(
             &app,
             "POST",
-            "/api/v1/tenants",
-            Some(json!({ "name": "Acme Mail", "slug": "acme-mail", "dailyQuota": 2000 })),
+            "/api/v1/ip-pools",
+            Some(json!({ "name": "Acme Pool", "streamType": "transactional", "description": "Initial" })),
         )
         .await;
-        assert_eq!(status, StatusCode::CREATED, "[{backend}] create tenant");
-        let tenant_id = created["data"]["tenant"]["id"].as_str().unwrap().to_string();
-        let original_updated_at = created["data"]["tenant"]["updatedAt"]
+        assert_eq!(status, StatusCode::CREATED, "[{backend}] create ip pool");
+        let pool_id = created["data"]["ipPool"]["id"].as_str().unwrap().to_string();
+        let original_updated_at = created["data"]["ipPool"]["updatedAt"]
             .as_str()
             .unwrap()
             .to_string();
@@ -314,7 +324,7 @@ async fn patch_tri_state_validation_and_noop_updated_at() {
         let (status, err) = send_req(
             &app,
             "PATCH",
-            &format!("/api/v1/tenants/{}", tenant_id),
+            &format!("/api/v1/ip-pools/{}", pool_id),
             Some(json!({ "name": null })),
         )
         .await;
@@ -328,134 +338,23 @@ async fn patch_tri_state_validation_and_noop_updated_at() {
         let (status, noop) = send_req(
             &app,
             "PATCH",
-            &format!("/api/v1/tenants/{}", tenant_id),
-            Some(json!({ "name": "Acme Mail" })),
+            &format!("/api/v1/ip-pools/{}", pool_id),
+            Some(json!({ "name": "Acme Pool" })),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "[{backend}] noop patch");
         assert_eq!(
-            noop["data"]["tenant"]["updatedAt"].as_str().unwrap(),
+            noop["data"]["ipPool"]["updatedAt"].as_str().unwrap(),
             original_updated_at,
             "[{backend}] updatedAt unchanged on noop"
         );
 
         let (status, _) =
-            send_req(&app, "DELETE", &format!("/api/v1/tenants/{}", tenant_id), None).await;
+            send_req(&app, "DELETE", &format!("/api/v1/ip-pools/{}", pool_id), None).await;
         assert_eq!(
             status,
             StatusCode::NO_CONTENT,
-            "[{backend}] delete clean tenant"
-        );
-    }
-}
-
-#[tokio::test]
-async fn delete_seeded_tenant_with_children_soft_deletes() {
-    for (backend, app) in test_apps().await {
-        eprintln!("running against {backend}");
-
-        let (_, list) = send_req(&app, "GET", "/api/v1/tenants", None).await;
-        let seeded_tenant_id = list["data"]["tenants"][0]["id"].as_str().unwrap();
-
-        let (status, _) = send_req(
-            &app,
-            "DELETE",
-            &format!("/api/v1/tenants/{}", seeded_tenant_id),
-            None,
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::NO_CONTENT,
-            "[{backend}] delete seeded tenant"
-        );
-
-        let (status, _) = send_req(
-            &app,
-            "DELETE",
-            &format!("/api/v1/tenants/{}", seeded_tenant_id),
-            None,
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::NOT_FOUND,
-            "[{backend}] second delete seeded tenant returns 404"
-        );
-
-        let (_, active_list) = send_req(&app, "GET", "/api/v1/tenants", None).await;
-        assert!(
-            !active_list["data"]["tenants"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|t| t["id"] == seeded_tenant_id),
-            "[{backend}] deleted tenant absent from active list"
-        );
-
-        let (_, trash_list) = send_req(&app, "GET", "/api/v1/tenants?trash=true", None).await;
-        assert!(
-            trash_list["data"]["tenants"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|t| t["id"] == seeded_tenant_id),
-            "[{backend}] deleted tenant present in trash"
-        );
-    }
-}
-
-#[tokio::test]
-async fn antispam_mime_dkim_and_suppression_pipeline() {
-    for (backend, app) in test_apps().await {
-        eprintln!("running against {backend}");
-
-        let (_, tenants) = send_req(&app, "GET", "/api/v1/tenants", None).await;
-        let tenant_id = tenants["data"]["tenants"][0]["id"].as_str().unwrap();
-
-        let (status, preview) = send_req(
-            &app,
-            "POST",
-            "/api/v1/email-messages/preview-mime",
-            Some(json!({
-                "tenantId": tenant_id,
-                "fromEmail": "auth@mail.icot.ir",
-                "toEmail": "user@example.com",
-                "subject": "OTP Code",
-                "htmlBody": "<h1>Hello</h1><p>Your code is <b>1234</b></p>",
-                "unsubscribeUrl": "https://icot.ir/unsub/123"
-            })),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "[{backend}] preview mime");
-        let raw = preview["data"]["preview"]["rawRfc822"].as_str().unwrap();
-        assert!(raw.contains("DKIM-Signature:"), "[{backend}] dkim signature");
-        assert!(
-            raw.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click"),
-            "[{backend}] rfc 8058 header"
-        );
-        assert_eq!(
-            preview["data"]["preview"]["hasTextFallback"], true,
-            "[{backend}] text fallback"
-        );
-
-        let (status, sent) = send_req(
-            &app,
-            "POST",
-            "/api/v1/email-messages",
-            Some(json!({
-                "tenantId": tenant_id,
-                "fromEmail": "auth@mail.icot.ir",
-                "toEmail": "bounced-user@invalid-domain.test",
-                "subject": "Should be suppressed",
-                "htmlBody": "<p>Test</p>"
-            })),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED, "[{backend}] suppressed send");
-        assert_eq!(
-            sent["data"]["emailMessage"]["status"], "suppressed",
-            "[{backend}] suppressed status"
+            "[{backend}] delete clean ip pool"
         );
     }
 }
@@ -465,8 +364,14 @@ async fn inbound_hard_bounce_auto_suppresses_recipient() {
     for (backend, app) in test_apps().await {
         eprintln!("running against {backend}");
 
-        let (_, tenants) = send_req(&app, "GET", "/api/v1/tenants", None).await;
-        let tenant_id = tenants["data"]["tenants"][0]["id"].as_str().unwrap();
+        let (wh_status, _) = send_req(
+            &app,
+            "POST",
+            "/api/v1/webhook-endpoints",
+            Some(json!({ "url": "https://example.org/hooks/smtpilot" })),
+        )
+        .await;
+        assert_eq!(wh_status, StatusCode::CREATED, "[{backend}] create webhook");
 
         let raw_dsn = "From: mailer-daemon@mx.example.com\r\nTo: bounce@mail.icot.ir\r\nSubject: Delivery Status Notification (Failure)\r\n\r\n550 5.1.1 User unknown: dead-box@example.org";
 
@@ -475,7 +380,6 @@ async fn inbound_hard_bounce_auto_suppresses_recipient() {
             "POST",
             "/api/v1/inbound-events",
             Some(json!({
-                "tenantId": tenant_id,
                 "rawEmail": raw_dsn
             })),
         )
@@ -486,13 +390,7 @@ async fn inbound_hard_bounce_auto_suppresses_recipient() {
             "[{backend}] hardBounce eventType"
         );
 
-        let (_, sup_list) = send_req(
-            &app,
-            "GET",
-            &format!("/api/v1/suppressions?filter[tenantId]={}", tenant_id),
-            None,
-        )
-        .await;
+        let (_, sup_list) = send_req(&app, "GET", "/api/v1/suppressions", None).await;
         let found = sup_list["data"]["suppressions"]
             .as_array()
             .unwrap()
@@ -664,131 +562,16 @@ async fn delete_sending_ips_soft_deletes() {
 }
 
 #[tokio::test]
-async fn delete_sending_domains_soft_deletes() {
-    for (backend, app) in test_apps().await {
-        eprintln!("running against {backend}");
-
-        let (_, doms) = send_req(&app, "GET", "/api/v1/sending-domains", None).await;
-        let seeded_dom = doms["data"]["sendingDomains"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|d| d["domain"] == "mail.icot.ir")
-            .unwrap();
-        let seeded_dom_id = seeded_dom["id"].as_str().unwrap();
-
-        let (status, _) = send_req(
-            &app,
-            "DELETE",
-            &format!("/api/v1/sending-domains/{}", seeded_dom_id),
-            None,
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::NO_CONTENT,
-            "[{backend}] delete seeded domain"
-        );
-
-        let (status, _) = send_req(
-            &app,
-            "DELETE",
-            &format!("/api/v1/sending-domains/{}", seeded_dom_id),
-            None,
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::NOT_FOUND,
-            "[{backend}] second delete seeded domain returns 404"
-        );
-
-        let (_, tenants) = send_req(&app, "GET", "/api/v1/tenants", None).await;
-        let tenant_id = tenants["data"]["tenants"][0]["id"].as_str().unwrap();
-
-        let (status, created) = send_req(
-            &app,
-            "POST",
-            "/api/v1/sending-domains",
-            Some(json!({
-                "tenantId": tenant_id,
-                "domain": "news.example.org"
-            })),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED, "[{backend}] create temp domain");
-        let new_id = created["data"]["sendingDomain"]["id"].as_str().unwrap();
-
-        let (status, _) = send_req(
-            &app,
-            "DELETE",
-            &format!("/api/v1/sending-domains/{}", new_id),
-            None,
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::NO_CONTENT,
-            "[{backend}] delete temp domain"
-        );
-
-        let (status, _) = send_req(
-            &app,
-            "DELETE",
-            &format!("/api/v1/sending-domains/{}", new_id),
-            None,
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::NOT_FOUND,
-            "[{backend}] second delete temp domain returns 404"
-        );
-    }
-}
-
-#[tokio::test]
 async fn delete_leaf_entities_204_and_404_and_trash() {
     for (backend, app) in test_apps().await {
         eprintln!("running against {backend}");
 
-        let (_, tenants) = send_req(&app, "GET", "/api/v1/tenants", None).await;
-        let tenant_id = tenants["data"]["tenants"][0]["id"].as_str().unwrap();
-
-        // 1. API Key
-        let (status, created_key) = send_req(
-            &app,
-            "POST",
-            "/api/v1/api-keys",
-            Some(json!({ "tenantId": tenant_id, "name": "Temp Key" })),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED, "[{backend}] create api key");
-        let key_id = created_key["data"]["apiKey"]["id"].as_str().unwrap();
-
-        let (status, _) =
-            send_req(&app, "DELETE", &format!("/api/v1/api-keys/{}", key_id), None).await;
-        assert_eq!(status, StatusCode::NO_CONTENT, "[{backend}] delete api key");
-        let (status, _) =
-            send_req(&app, "DELETE", &format!("/api/v1/api-keys/{}", key_id), None).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "[{backend}] re-delete api key");
-        let (_, trash_keys) = send_req(&app, "GET", "/api/v1/api-keys?trash=true", None).await;
-        assert!(
-            trash_keys["data"]["apiKeys"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|k| k["id"] == key_id),
-            "[{backend}] deleted api key in trash"
-        );
-
-        // 2. Suppression
+        // 1. Suppression
         let (status, created_sup) = send_req(
             &app,
             "POST",
             "/api/v1/suppressions",
             Some(json!({
-                "tenantId": tenant_id,
                 "email": "temp-sup@example.org",
                 "reason": "manual"
             })),
@@ -828,13 +611,12 @@ async fn delete_leaf_entities_204_and_404_and_trash() {
             "[{backend}] deleted suppression in trash"
         );
 
-        // 3. Webhook Endpoint
+        // 2. Webhook Endpoint
         let (status, created_wh) = send_req(
             &app,
             "POST",
             "/api/v1/webhook-endpoints",
             Some(json!({
-                "tenantId": tenant_id,
                 "url": "https://hooks.example.org/smtpilot"
             })),
         )
@@ -895,15 +677,11 @@ async fn duplicate_ip_pool_name_and_suppression_return_422() {
         );
         assert!(err["errors"]["name"].is_array(), "[{backend}] pool name error");
 
-        let (_, tenants) = send_req(&app, "GET", "/api/v1/tenants", None).await;
-        let tenant_id = tenants["data"]["tenants"][0]["id"].as_str().unwrap();
-
         let (status, err) = send_req(
             &app,
             "POST",
             "/api/v1/suppressions",
             Some(json!({
-                "tenantId": tenant_id,
                 "email": "bounced-user@invalid-domain.test",
                 "reason": "manual"
             })),
@@ -935,7 +713,7 @@ async fn endpoint_guard_404_401_403_and_regex_matching() {
         assert_eq!(status, StatusCode::OK, "[{backend}] public health 200");
 
         // 3. Protected route without token -> 401 Unauthorized
-        let (status, _) = send_req_with_auth(&app, "GET", "/api/v1/tenants", None, None).await;
+        let (status, _) = send_req_with_auth(&app, "GET", "/api/v1/ip-pools", None, None).await;
         assert_eq!(
             status,
             StatusCode::UNAUTHORIZED,
@@ -943,10 +721,10 @@ async fn endpoint_guard_404_401_403_and_regex_matching() {
         );
 
         // 4. Dynamic regex route with {id} -> 200 OK
-        let (_, tenants) = send_req(&app, "GET", "/api/v1/tenants", None).await;
-        let tenant_id = tenants["data"]["tenants"][0]["id"].as_str().unwrap();
+        let (_, pools) = send_req(&app, "GET", "/api/v1/ip-pools", None).await;
+        let pool_id = pools["data"]["ipPools"][0]["id"].as_str().unwrap();
         let (status, _) =
-            send_req(&app, "GET", &format!("/api/v1/tenants/{}", tenant_id), None).await;
+            send_req(&app, "GET", &format!("/api/v1/ip-pools/{}", pool_id), None).await;
         assert_eq!(
             status,
             StatusCode::OK,
@@ -965,7 +743,7 @@ async fn endpoint_guard_404_401_403_and_regex_matching() {
     let (status, _) = send_req(&limited_app, "GET", "/api/v1/dashboard/stats", None).await;
     assert_eq!(status, StatusCode::OK);
 
-    let (status, _) = send_req(&limited_app, "GET", "/api/v1/tenants", None).await;
+    let (status, _) = send_req(&limited_app, "GET", "/api/v1/ip-pools", None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
@@ -981,12 +759,12 @@ async fn registry_sync_populates_tables_and_resyncs_cleanly() {
         .list_endpoints_with_permissions()
         .await
         .unwrap();
-    assert_eq!(items.len(), 91);
-    let tenant_show = items
+    assert_eq!(items.len(), 92);
+    let pool_show = items
         .iter()
-        .find(|i| i.endpoint.method == "get" && i.endpoint.path == "^api/v1/tenants/[^/]+$")
-        .expect("Expected regex path for tenants/{id}");
-    assert_eq!(tenant_show.permissions, vec!["tenants.read".to_string()]);
+        .find(|i| i.endpoint.method == "get" && i.endpoint.path == r"^api/v1/ip\-pools/[^/]+$")
+        .expect("Expected regex path for ip-pools/{id}");
+    assert_eq!(pool_show.permissions, vec!["ipPools.read".to_string()]);
 }
 
 #[tokio::test]
@@ -1009,7 +787,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(first.created, "[memory] first bootstrap creates admin");
-    assert_eq!(first.assigned_permissions_count, 75);
+    assert_eq!(first.assigned_permissions_count, 59);
 
     let second = mem_state
         .bootstrap_ags_access(
@@ -1023,7 +801,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .expect("bootstrap result");
     assert!(!second.created, "[memory] ignores duplicate by email");
     assert_eq!(second.user_id, first.user_id);
-    assert_eq!(second.assigned_permissions_count, 75);
+    assert_eq!(second.assigned_permissions_count, 59);
 
     let third = mem_state
         .bootstrap_ags_access(
@@ -1053,7 +831,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(created_email_only.created);
-    assert_eq!(created_email_only.assigned_permissions_count, 75);
+    assert_eq!(created_email_only.assigned_permissions_count, 59);
 
     // 3. Postgres backend when TEST_DATABASE_URL is set
     if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
@@ -1089,7 +867,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .unwrap()
                 .expect("pg bootstrap");
             assert!(pg_first.created, "[postgres] first bootstrap creates admin");
-            assert_eq!(pg_first.assigned_permissions_count, 75);
+            assert_eq!(pg_first.assigned_permissions_count, 59);
 
             let pg_second = pg_state
                 .bootstrap_ags_access(
@@ -1103,7 +881,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .expect("pg bootstrap");
             assert!(!pg_second.created, "[postgres] ignores duplicate by email");
             assert_eq!(pg_second.user_id, pg_first.user_id);
-            assert_eq!(pg_second.assigned_permissions_count, 75);
+            assert_eq!(pg_second.assigned_permissions_count, 59);
         }
     }
 }
@@ -1114,20 +892,20 @@ async fn result_builder_select_shaping_and_pg_query_builder_and_pgbouncer_mode()
         eprintln!("running against {backend}");
 
         let (status, shaped) =
-            send_req(&app, "GET", "/api/v1/tenants?select=id,slug", None).await;
-        assert_eq!(status, StatusCode::OK, "[{backend}] select=id,slug");
-        let first = shaped["data"]["tenants"][0].as_object().unwrap();
+            send_req(&app, "GET", "/api/v1/ip-pools?select=id,name", None).await;
+        assert_eq!(status, StatusCode::OK, "[{backend}] select=id,name");
+        let first = shaped["data"]["ipPools"][0].as_object().unwrap();
         assert!(first.contains_key("id"), "[{backend}] has id");
-        assert!(first.contains_key("slug"), "[{backend}] has slug");
-        assert!(!first.contains_key("dailyQuota"), "[{backend}] omits dailyQuota");
+        assert!(first.contains_key("name"), "[{backend}] has name");
+        assert!(!first.contains_key("streamType"), "[{backend}] omits streamType");
         assert!(shaped["data"]["meta"]["total"].is_number(), "[{backend}] preserves meta");
 
         let (status, excluded) =
-            send_req(&app, "GET", "/api/v1/tenants?select=-dailyQuota", None).await;
-        assert_eq!(status, StatusCode::OK, "[{backend}] select=-dailyQuota");
-        let first_ex = excluded["data"]["tenants"][0].as_object().unwrap();
-        assert!(!first_ex.contains_key("dailyQuota"));
-        assert!(first_ex.contains_key("slug"));
+            send_req(&app, "GET", "/api/v1/ip-pools?select=-streamType", None).await;
+        assert_eq!(status, StatusCode::OK, "[{backend}] select=-streamType");
+        let first_ex = excluded["data"]["ipPools"][0].as_object().unwrap();
+        assert!(!first_ex.contains_key("streamType"));
+        assert!(first_ex.contains_key("name"));
     }
 
     if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
@@ -1175,14 +953,12 @@ async fn result_builder_select_shaping_and_pg_query_builder_and_pgbouncer_mode()
             ];
 
             let mut params = std::collections::HashMap::new();
-            params.insert("filter[name]".to_string(), "ICOT".to_string());
-            params.insert("filter[dailyQuota]".to_string(), ">=1000".to_string());
-            params.insert("sort".to_string(), "-dailyQuota".to_string());
+            params.insert("filter[name]".to_string(), "Transactional".to_string());
             let opts = smtpilot_domain::JsonApiQueryOptions::from_raw(&params);
             let filters = smtpilot_domain::parse_filters(&opts.filter, &allowed);
             let sorts = smtpilot_domain::parse_sort(opts.sort.as_deref(), &allowed);
 
-            let mut qb = sqlx::QueryBuilder::new("SELECT slug FROM tenants WHERE ");
+            let mut qb = sqlx::QueryBuilder::new("SELECT name FROM ip_pools WHERE ");
             smtpilot_infrastructure::postgres::query_builder::apply_trash_filter(&mut qb, opts.trash);
             smtpilot_infrastructure::postgres::query_builder::apply_filters(
                 &mut qb, &filters, &allowed,
@@ -1195,8 +971,8 @@ async fn result_builder_select_shaping_and_pg_query_builder_and_pgbouncer_mode()
                 opts.page_size,
             );
 
-            let slugs: Vec<String> = qb.build_query_scalar().fetch_all(pg_store.pool()).await.unwrap();
-            assert_eq!(slugs, vec!["icot-core".to_string()]);
+            let names: Vec<String> = qb.build_query_scalar().fetch_all(pg_store.pool()).await.unwrap();
+            assert_eq!(names, vec!["Transactional Dedicated Pool".to_string()]);
         }
     }
 }
@@ -1313,7 +1089,7 @@ async fn verify_one_click_auth_for_state(backend: &str, state: AppState) {
     .await;
     assert_eq!(status, StatusCode::OK, "[{backend}] superAdmin accesses stats");
 
-    // 8. Forgot password: invalid email -> 422, valid existing/non-existing -> 200
+    // 8. Email verification OTP, 10-minute cooldown, forgot-password & reset-password
     let (status, _) = send_req_with_auth(
         &app,
         "POST",
@@ -1324,20 +1100,89 @@ async fn verify_one_click_auth_for_state(backend: &str, state: AppState) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] invalid email 422");
 
-    for em in ["customer@example.com", "unknown-user@example.org"] {
-        let (status, fp_body) = send_req_with_auth(
-            &app,
-            "POST",
-            "/api/v1/auth/forgot-password",
-            Some(json!({ "email": em })),
-            None,
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "[{backend}] forgot-password {em}");
-        assert_eq!(fp_body["data"]["email"], em);
-    }
+    // Unverified user cannot use forgot-password
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/forgot-password",
+        Some(json!({ "email": "customer@example.com" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] unverified forgot-password 422");
 
-    // 9. Self-service profile update & password change (auth-only, no ACL permission needed)
+    // Send verify-email OTP + verify 10-minute cooldown
+    let (status, verify_otp_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/send-verify-email",
+        None,
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] send verify-email");
+    let verify_code = verify_otp_res["data"]["debugCode"].as_str().unwrap().to_string();
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/send-verify-email",
+        None,
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] verify-email 10m cooldown 422");
+
+    let (status, verified_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/verify-email",
+        Some(json!({ "code": verify_code })),
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] verify-email succeeds");
+    assert!(verified_res["data"]["user"]["emailVerifyAt"].is_string());
+
+    // Now verified user can request forgot-password -> 200, second request -> 422 cooldown
+    let (status, fp_body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/forgot-password",
+        Some(json!({ "email": "customer@example.com" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] forgot-password verified user");
+    assert_eq!(fp_body["data"]["email"], "customer@example.com");
+    let reset_code = fp_body["data"]["debugCode"].as_str().unwrap().to_string();
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/forgot-password",
+        Some(json!({ "email": "customer@example.com" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] forgot-password cooldown 422");
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/reset-password",
+        Some(json!({
+            "email": "customer@example.com",
+            "code": reset_code,
+            "newPassword": "ResetPassword1",
+            "confirmPassword": "ResetPassword1"
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "[{backend}] reset-password succeeds");
+
+    // 9. Self-service profile update & OTP-based password change (auth-only, no ACL permission needed)
     let (status, _) = send_req_with_auth(
         &app,
         "PATCH",
@@ -1352,7 +1197,7 @@ async fn verify_one_click_auth_for_state(backend: &str, state: AppState) {
         &app,
         "POST",
         "/api/v1/auth/change-password",
-        Some(json!({ "currentPassword": "SecretPassword1", "newPassword": "NewPassword9" })),
+        Some(json!({ "code": "000000", "newPassword": "NewPassword9", "confirmPassword": "NewPassword9" })),
         None,
     )
     .await;
@@ -1395,23 +1240,35 @@ async fn verify_one_click_auth_for_state(backend: &str, state: AppState) {
         patched_updated_at
     );
 
-    // Wrong current password -> 422
-    let (status, _) = send_req_with_auth(
+    // Request password change OTP
+    let (status, pw_otp_res) = send_req_with_auth(
         &app,
         "POST",
-        "/api/v1/auth/change-password",
-        Some(json!({ "currentPassword": "WrongCurrent", "newPassword": "NewPassword9" })),
+        "/api/v1/auth/request-password-change-code",
+        None,
         Some(&auth_header),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] wrong current password 422");
+    assert_eq!(status, StatusCode::OK, "[{backend}] request password change code");
+    let pw_code = pw_otp_res["data"]["debugCode"].as_str().unwrap().to_string();
 
-    // Valid password change -> 200 and can login with new password
+    // Wrong OTP -> 422
     let (status, _) = send_req_with_auth(
         &app,
         "POST",
         "/api/v1/auth/change-password",
-        Some(json!({ "currentPassword": "SecretPassword1", "newPassword": "NewPassword9" })),
+        Some(json!({ "code": "000000", "newPassword": "NewPassword9", "confirmPassword": "NewPassword9" })),
+        Some(&auth_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] wrong password change code 422");
+
+    // Valid OTP password change -> 200 and can login with new password
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/change-password",
+        Some(json!({ "code": pw_code, "newPassword": "NewPassword9", "confirmPassword": "NewPassword9" })),
         Some(&auth_header),
     )
     .await;
@@ -1624,20 +1481,6 @@ async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
     assert_eq!(status, StatusCode::OK, "[{backend}] list seo settings");
     assert!(!seo_list["data"]["settings"].as_array().unwrap().is_empty());
 
-    let (status, ssl_list) =
-        send_req_with_auth(&app, "GET", "/api/v1/settings?category=ssl", None, Some(&admin_header))
-            .await;
-    assert_eq!(status, StatusCode::OK, "[{backend}] list ssl settings");
-    let ssl_mode_id = ssl_list["data"]["settings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["key"] == "ssl.mode")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-
     // 2. Live general.allow_registration=false blocks new user registration
     let (status, gen_list) = send_req_with_auth(
         &app,
@@ -1797,7 +1640,30 @@ async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
         "[{backend}] dkimPrivateKeyPem must not be in meta"
     );
     let dns_records = switched["data"]["dnsRecords"].as_array().unwrap();
-    assert_eq!(dns_records.len(), 8, "[{backend}] 8 DNS records generated (2 A + 6 mail)");
+    assert_eq!(
+        dns_records.len(),
+        9,
+        "[{backend}] 9 DNS records generated (2 A + _spf TXT + 6 mail)"
+    );
+    assert!(
+        dns_records.iter().any(|r| {
+            r["purpose"] == "spf_include"
+                && r["name"] == "_spf.panel.smtpilot.test"
+                && r["value"]
+                    .as_str()
+                    .is_some_and(|v| v.contains("ip4:203.0.113.10"))
+        }),
+        "[{backend}] _spf include TXT record generated"
+    );
+    assert!(
+        dns_records.iter().any(|r| {
+            r["purpose"] == "spf"
+                && r["value"]
+                    .as_str()
+                    .is_some_and(|v| v.contains("include:_spf.panel.smtpilot.test"))
+        }),
+        "[{backend}] root SPF references _spf include"
+    );
     let mx_rec = dns_records
         .iter()
         .find(|r| r["type"] == "mx")
@@ -1855,20 +1721,9 @@ async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
         .await
         .unwrap();
     let recs_res: Value = serde_json::from_slice(&recs_bytes).unwrap();
-    assert_eq!(recs_res["data"]["dnsRecords"].as_array().unwrap().len(), 8);
+    assert_eq!(recs_res["data"]["dnsRecords"].as_array().unwrap().len(), 9);
 
-    // 6. SSL / Certbot flow (switch ssl.mode=internal, check status, install, issue)
-    let mode_req = Request::builder()
-        .method("PATCH")
-        .uri(format!("/api/v1/settings/{ssl_mode_id}"))
-        .header("host", "panel.smtpilot.test:1234")
-        .header("content-type", "application/json")
-        .header("authorization", &admin_header)
-        .body(Body::from(json!({ "value": "internal" }).to_string()))
-        .unwrap();
-    let mode_resp = app.clone().oneshot(mode_req).await.unwrap();
-    assert_eq!(mode_resp.status(), StatusCode::OK);
-
+    // 6. SSL / Certbot flow (always internal: check status, install, issue)
     let cb_status_req = Request::builder()
         .method("GET")
         .uri("/api/v1/settings/ssl/certbot-status")
@@ -1924,27 +1779,6 @@ async fn verify_settings_flow_for_state(backend: &str, state: AppState) {
         ssl_issue["data"]["ssl"]["privkeyPath"],
         "/etc/letsencrypt/live/panel.smtpilot.test/privkey.pem"
     );
-
-    let ssl_settings_req = Request::builder()
-        .method("GET")
-        .uri("/api/v1/settings?category=ssl")
-        .header("host", "panel.smtpilot.test:1234")
-        .header("authorization", &admin_header)
-        .body(Body::empty())
-        .unwrap();
-    let ssl_settings_resp = app.clone().oneshot(ssl_settings_req).await.unwrap();
-    assert_eq!(ssl_settings_resp.status(), StatusCode::OK);
-    let ssl_settings_bytes = axum::body::to_bytes(ssl_settings_resp.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let ssl_settings_res: Value = serde_json::from_slice(&ssl_settings_bytes).unwrap();
-    let ssl_status_val = ssl_settings_res["data"]["settings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["key"] == "ssl.status")
-        .and_then(|s| s["value"].as_str());
-    assert_eq!(ssl_status_val, Some("valid"));
 
     // 7. Host enforcement: /api/v1/health bypasses, other IP host requests return 403, domain host allowed
     let health_ip_req = Request::builder()
@@ -2138,7 +1972,7 @@ async fn verify_ags_access_flow_for_state(backend: &str, state: AppState) {
             "email": "Ops@Smtpilot.Test",
             "password": "Secret123!",
             "roles": ["auditor"],
-            "permissions": ["tenants.list"]
+            "permissions": ["ipPools.list"]
         })),
         Some(&admin_header),
     )
@@ -2150,11 +1984,11 @@ async fn verify_ags_access_flow_for_state(backend: &str, state: AppState) {
     assert_eq!(user_created["data"]["user"]["roles"], json!(["auditor"]));
     assert_eq!(
         user_created["data"]["user"]["directPermissions"],
-        json!(["tenants.list"])
+        json!(["ipPools.list"])
     );
     assert_eq!(
         user_created["data"]["user"]["effectivePermissions"],
-        json!(["permissions.list", "tenants.list", "users.list"])
+        json!(["ipPools.list", "permissions.list", "users.list"])
     );
 
     // Update user status via PATCH
@@ -2438,6 +2272,52 @@ async fn test_managed_domain_live_dns_verification() {
     assert_eq!(body["data"]["domain"]["dnsStatus"], "pending");
     let recs = body["data"]["dnsRecords"].as_array().unwrap();
     assert!(recs.iter().all(|r| r["verificationStatus"] == "failed"));
+
+    // 8. BIMI SVG upload + domain creation with bimiMediaId populates mediaLink and serves GET /api/v1/media/{id}
+    let svg_bytes = b"<svg></svg>";
+    let svg_b64 = "PHN2Zz48L3N2Zz4=";
+    let (status, upload_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-domains/bimi-logo",
+        Some(json!({ "filename": "logo.svg", "contentBase64": svg_b64 })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let media_id = upload_res["data"]["media"]["id"].as_str().unwrap().to_string();
+
+    let (status, bimi_dom_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-domains",
+        Some(json!({
+            "domain": "bimi-brand.example.com",
+            "bimiMediaId": media_id
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(bimi_dom_res["data"]["domain"]["bimiMediaId"], media_id);
+    assert!(bimi_dom_res["data"]["domain"]["mediaLink"]
+        .as_str()
+        .unwrap()
+        .ends_with(&format!("/api/v1/media/{media_id}")));
+
+    let media_req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/media/{media_id}"))
+        .body(Body::empty())
+        .unwrap();
+    let media_resp = app.clone().oneshot(media_req).await.unwrap();
+    assert_eq!(media_resp.status(), StatusCode::OK);
+    assert_eq!(
+        media_resp.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+    let body_bytes = axum::body::to_bytes(media_resp.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(body_bytes.as_ref(), svg_bytes);
 }
 
 #[tokio::test]
@@ -2765,7 +2645,14 @@ async fn test_mailbox_http_send_and_logs() {
             "mailAccountId": mailbox_id,
             "toEmail": "recipient@external.test",
             "subject": "Phase 4 Test",
-            "htmlBody": "<p>Hello from SMTPilot</p>"
+            "htmlBody": "<p>Hello from SMTPilot</p>",
+            "attachments": [
+                {
+                    "filename": "report.txt",
+                    "contentType": "text/plain",
+                    "contentBase64": "aGVsbG8gd29ybGQ="
+                }
+            ]
         })),
         Some(&user1_header),
     )
@@ -2774,7 +2661,10 @@ async fn test_mailbox_http_send_and_logs() {
     assert_eq!(body["data"]["mailLog"]["dkimSigned"], true);
     assert_eq!(body["data"]["mailLog"]["status"], "dry_run");
     assert_eq!(body["data"]["mailLog"]["fromEmail"], "hello@sendbox.example.com");
-    assert!(body["data"]["rawRfc822"].as_str().unwrap().contains("DKIM-Signature:"));
+    let raw_rfc = body["data"]["rawRfc822"].as_str().unwrap();
+    assert!(raw_rfc.contains("DKIM-Signature:"));
+    assert!(raw_rfc.contains("Content-Disposition: attachment"));
+    assert!(raw_rfc.contains("report.txt"));
 
     // 5. Cross-user send -> 404
     let (status, _) = send_req_with_auth(
@@ -2831,6 +2721,70 @@ async fn test_mailbox_http_send_and_logs() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["data"]["mailLogs"].as_array().unwrap().len(), 1);
 
+    // 7b. Suppressed recipient -> send returns 422 before dispatch
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/suppressions",
+        Some(json!({
+            "email": "blocked-mailbox-recipient@example.org",
+            "reason": "manual"
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, sup_send_body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": mailbox_id,
+            "toEmail": "blocked-mailbox-recipient@example.org",
+            "subject": "Blocked",
+            "textBody": "Should be rejected by suppression list"
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(sup_send_body.to_string().contains("suppression list"));
+
+    // 7c. Stream-based IP pool selection (transactional -> uses seeded transactional IP)
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-mail-accounts/{mailbox_id}"),
+        Some(json!({ "dailySendLimit": 10 })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, stream_send_body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": mailbox_id,
+            "toEmail": "otp-user@external.test",
+            "subject": "OTP Code",
+            "textBody": "Your code is 123456",
+            "streamType": "transactional"
+        })),
+        Some(&user1_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let smtp_resp = stream_send_body["data"]["mailLog"]["smtpResponse"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        smtp_resp.contains("smtpilot.local"),
+        "expected seeded transactional IP ehlo in smtpResponse, got: {smtp_resp}"
+    );
+
     // 8. Suspend mailbox -> send returns 422
     send_req_with_auth(
         &app,
@@ -2855,4 +2809,332 @@ async fn test_mailbox_http_send_and_logs() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn server_setup_wizard_and_inactive_login_guard() {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    struct DynamicDnsInspector {
+        records: Arc<Mutex<HashMap<(String, String), Vec<String>>>>,
+    }
+
+    #[async_trait]
+    impl smtpilot_domain::DnsInspector for DynamicDnsInspector {
+        async fn inspect_ip(
+            &self,
+            ip_address: &str,
+            ehlo_hostname: &str,
+        ) -> smtpilot_domain::IpReputationReport {
+            smtpilot_domain::IpReputationReport {
+                ip_address: ip_address.to_string(),
+                ptr_record: Some(ehlo_hostname.to_string()),
+                fcrdns_valid: true,
+                blacklist_hits: vec![],
+                reputation_score: 100,
+                checked_lists_count: 19,
+            }
+        }
+
+        async fn inspect_domain(
+            &self,
+            domain: &str,
+            _dkim_selector: &str,
+        ) -> smtpilot_domain::DomainDnsReport {
+            smtpilot_domain::DomainDnsReport {
+                domain: domain.to_string(),
+                spf_verified: true,
+                dkim_verified: true,
+                dmarc_verified: true,
+                mx_records: vec![],
+            }
+        }
+
+        async fn inspect_panel_domain(
+            &self,
+            domain: &str,
+            expected_ip: Option<&str>,
+        ) -> smtpilot_domain::PanelDomainDnsReport {
+            smtpilot_domain::PanelDomainDnsReport {
+                domain: domain.to_string(),
+                expected_ip: expected_ip.map(str::to_string),
+                resolved_ips: expected_ip.map(|ip| vec![ip.to_string()]).unwrap_or_default(),
+                ns_records: vec!["ns1.example.com".to_string()],
+                points_to_server: true,
+                can_switch_to_domain: true,
+            }
+        }
+
+        async fn query_records(&self, name: &str, record_type: &str) -> Vec<String> {
+            let guard = self.records.lock().unwrap();
+            guard
+                .get(&(name.to_lowercase(), record_type.to_uppercase()))
+                .cloned()
+                .unwrap_or_default()
+        }
+    }
+
+    let dns_map = Arc::new(Mutex::new(HashMap::new()));
+    let mem_store = Arc::new(InMemoryStore::empty());
+    let mem_repos = Repositories::from_store(mem_store.clone());
+    let mut mem_adapters = test_adapters();
+    mem_adapters.dns = Arc::new(DynamicDnsInspector {
+        records: dns_map.clone(),
+    });
+    mem_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        mem_adapters.token_service.clone(),
+        mem_repos.users.clone(),
+    ));
+    let state = AppState::from_parts(mem_repos, mem_adapters);
+    state.sync_registered_endpoints().await.unwrap();
+    state
+        .bootstrap_ags_access(&smtpilot_api::registry::default_registries_dir(), None, None, None)
+        .await
+        .unwrap();
+    state.server.ensure_server_exists().await.unwrap();
+    let app = smtpilot_api::build_router(state);
+
+    // 1. Initial status is withoutSuperAdmin, adminCreated = false, detectedIpv4 present
+    let (status, body) = send_req(&app, "GET", "/api/v1/server/status", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["status"], "withoutSuperAdmin");
+    assert_eq!(body["data"]["steps"]["adminCreated"], false);
+    assert_eq!(body["data"]["steps"]["storageConfigured"], false);
+    assert_eq!(body["data"]["steps"]["emailVerified"], false);
+    assert_eq!(body["data"]["detectedIpv4"], "203.0.113.10");
+
+    // Even if a stale servers row was saved as init/adminCreated=true with no superAdmin user,
+    // get_public_status self-heals back to withoutSuperAdmin.
+    {
+        use smtpilot_domain::ServerRepository;
+        let mut stale = mem_store.get_active().await.unwrap().unwrap();
+        stale.status = smtpilot_domain::ServerStatus::Init;
+        stale.meta = json!({ "steps": { "adminCreated": true } });
+        mem_store.save(stale).await.unwrap();
+    }
+    let (status, body) = send_req(&app, "GET", "/api/v1/server/status", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["status"], "withoutSuperAdmin");
+    assert_eq!(body["data"]["steps"]["adminCreated"], false);
+
+    // 2. Step 1: Create super admin -> transitions server to init
+    let (status, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/server/setup/admin",
+        Some(json!({
+            "username": "rootadmin",
+            "email": "root@setup.smtpilot.test",
+            "password": "StrongPassword123!",
+            "confirmPassword": "StrongPassword123!"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["server"]["status"], "init");
+    assert_eq!(body["data"]["server"]["meta"]["steps"]["adminCreated"], true);
+
+    // Non-admin registration is blocked while server is init (403)
+    let (status, _) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "normal@example.com", "password": "UserPass123!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Super admin logs in
+    let (status, body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "rootadmin", "password": "StrongPassword123!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let admin_header = format!("Bearer {}", body["data"]["token"].as_str().unwrap());
+
+    // 3. Step 2: Configure domain + IPv4
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/server/setup/domain",
+        Some(json!({
+            "domain": "setup.smtpilot.test",
+            "ipv4": "203.0.113.10",
+            "mailHostname": "mail.setup.smtpilot.test"
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["server"]["meta"]["steps"]["domainConfigured"], true);
+    let dns_records = body["data"]["dnsRecords"].as_array().unwrap().clone();
+    {
+        let mut guard = dns_map.lock().unwrap();
+        for rec in &dns_records {
+            let name = rec["name"].as_str().unwrap().to_lowercase();
+            let rtype = rec["type"].as_str().unwrap().to_uppercase();
+            let val = rec["value"].as_str().unwrap();
+            let formatted = match rtype.as_str() {
+                "MX" => format!("10 {val}"),
+                "CNAME" => format!("{val}."),
+                _ => val.to_string(),
+            };
+            guard.insert((name, rtype), vec![formatted]);
+        }
+    }
+
+    // 4. Step 3: Verify DNS -> all records verified
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/server/setup/verify-dns",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["verifiedCount"], body["data"]["totalCount"]);
+    assert_eq!(body["data"]["server"]["meta"]["steps"]["dnsVerified"], true);
+
+    // 5. Step 4: Issue Certbot SSL (install certbot first on mock)
+    let _ = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/settings/ssl/install-certbot",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/server/setup/issue-ssl",
+        Some(json!({ "email": "ops@setup.smtpilot.test" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["server"]["sslStatus"], "active");
+    assert!(body["data"]["server"]["sslExpiresAt"].is_string());
+    assert_eq!(body["data"]["server"]["enforceDomainOnly"], true);
+    assert_eq!(body["data"]["server"]["meta"]["steps"]["sslIssued"], true);
+
+    // 6. Step 5: Configure Storage (local) + Step 6: Verify Mail + Step 7: Verify Admin Email (now enforced on domain host)
+    let send_domain_req = |method: &str, uri: &str, body_json: Option<Value>, auth: Option<&str>| {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "setup.smtpilot.test")
+            .header("content-type", "application/json");
+        if let Some(a) = auth {
+            builder = builder.header("authorization", a);
+        }
+        let body = match body_json {
+            Some(v) => Body::from(v.to_string()),
+            None => Body::empty(),
+        };
+        let app_clone = app.clone();
+        async move {
+            let resp = app_clone.oneshot(builder.body(body).unwrap()).await.unwrap();
+            let st = resp.status();
+            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+            let val: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            (st, val)
+        }
+    };
+
+    let (status, body) = send_domain_req(
+        "POST",
+        "/api/v1/server/setup/storage",
+        Some(json!({ "disk": "local" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["server"]["storageDisk"], "local");
+    assert_eq!(body["data"]["server"]["meta"]["steps"]["storageConfigured"], true);
+
+    let (status, body) = send_domain_req(
+        "POST",
+        "/api/v1/server/setup/verify-mail",
+        Some(json!({ "confirmActivate": true })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["server"]["meta"]["steps"]["mailVerified"], true);
+
+    let (status, otp_body) = send_domain_req(
+        "POST",
+        "/api/v1/server/setup/send-verify-email",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let admin_code = otp_body["data"]["debugCode"].as_str().unwrap().to_string();
+
+    let (status, body) = send_domain_req(
+        "POST",
+        "/api/v1/server/setup/verify-email",
+        Some(json!({ "code": admin_code })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["server"]["status"], "active");
+    assert_eq!(body["data"]["server"]["meta"]["steps"]["emailVerified"], true);
+
+    // Normal user can now register/login
+    let (status, _) = send_domain_req(
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "normal@example.com", "password": "UserPass123!" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 7. Set server inactive -> non-admin login blocked (403), superAdmin allowed, SSL renew works
+    let (status, body) = send_domain_req(
+        "PATCH",
+        "/api/v1/server",
+        Some(json!({ "status": "inactive" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["server"]["status"], "inactive");
+
+    let (status, _) = send_domain_req(
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "normal@example.com", "password": "UserPass123!" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = send_domain_req(
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "rootadmin", "password": "StrongPassword123!" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = send_domain_req(
+        "POST",
+        "/api/v1/server/ssl/renew",
+        Some(json!({ "email": "renew@setup.smtpilot.test" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["server"]["sslCertbotEmail"], "renew@setup.smtpilot.test");
 }

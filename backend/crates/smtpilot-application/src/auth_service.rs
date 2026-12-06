@@ -1,15 +1,17 @@
 use std::sync::Arc;
 
-use chrono::Utc;
+use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    apply_nullable, AppError, PasswordHasher, PatchField, SettingRepository, TokenService, User,
+    apply_nullable, AppError, Code, CodePurpose, CodeRepository, CodeStatus, CodeType,
+    DispatchPayload, Language, MailTransport, MimeComposeInput, MimeComposer, PasswordHasher,
+    PatchField, ServerRepository, ServerStatus, SettingRepository, TokenService, User,
     UserRepository, UserStatus, UserWithAccess,
 };
 
-use crate::dtos::{ChangeOwnPasswordDto, UpdateProfileDto};
+use crate::dtos::{ChangeOwnPasswordDto, ResetPasswordDto, UpdateProfileDto};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,25 +21,48 @@ pub struct AuthResult {
     pub user: UserWithAccess,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtpSendResult {
+    pub email: String,
+    pub expires_at: DateTime<Utc>,
+    pub cooldown_seconds: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debug_code: Option<String>,
+}
+
 pub struct AuthService {
     users: Arc<dyn UserRepository>,
     hasher: Arc<dyn PasswordHasher>,
     tokens: Arc<dyn TokenService>,
     settings: Arc<dyn SettingRepository>,
+    servers: Arc<dyn ServerRepository>,
+    codes: Arc<dyn CodeRepository>,
+    composer: Arc<dyn MimeComposer>,
+    transport: Arc<dyn MailTransport>,
 }
 
 impl AuthService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         users: Arc<dyn UserRepository>,
         hasher: Arc<dyn PasswordHasher>,
         tokens: Arc<dyn TokenService>,
         settings: Arc<dyn SettingRepository>,
+        servers: Arc<dyn ServerRepository>,
+        codes: Arc<dyn CodeRepository>,
+        composer: Arc<dyn MimeComposer>,
+        transport: Arc<dyn MailTransport>,
     ) -> Self {
         Self {
             users,
             hasher,
             tokens,
             settings,
+            servers,
+            codes,
+            composer,
+            transport,
         }
     }
 
@@ -75,6 +100,13 @@ impl AuthService {
             ));
         }
 
+        let server_status = self
+            .servers
+            .get_active()
+            .await?
+            .map(|s| s.status)
+            .unwrap_or(ServerStatus::Active);
+
         if let Some(existing) = self.users.find_active_by_identifier(identifier).await? {
             if existing.status != UserStatus::Active {
                 return Err(AppError::Unauthorized(
@@ -86,6 +118,11 @@ impl AuthService {
                 return Err(AppError::Unauthorized("Invalid credentials.".to_string()));
             }
             let (roles, permissions) = self.users.get_user_roles_and_permissions(existing.id).await?;
+            if server_status != ServerStatus::Active && !roles.iter().any(|r| r == "superAdmin") {
+                return Err(AppError::Forbidden(
+                    "Server is currently unavailable for non-admin login.".to_string(),
+                ));
+            }
             let token = self.tokens.issue_token(existing.id)?;
             return Ok(AuthResult {
                 token,
@@ -96,6 +133,12 @@ impl AuthService {
                     permissions,
                 },
             });
+        }
+
+        if server_status != ServerStatus::Active {
+            return Err(AppError::Forbidden(
+                "Registration is disabled while server is inactive or initializing.".to_string(),
+            ));
         }
 
         let allow_registration = self
@@ -159,15 +202,339 @@ impl AuthService {
         })
     }
 
-    pub fn forgot_password(&self, email: &str) -> Result<String, AppError> {
-        let trimmed = email.trim();
-        if !Self::is_valid_email(trimmed) {
+    async fn otp_expiry_minutes(&self) -> i64 {
+        self.settings
+            .find_active_by_key("security.otp_expiry_minutes")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.value)
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|m| *m > 0)
+            .unwrap_or(10)
+    }
+
+    async fn issue_email_otp(
+        &self,
+        user: &User,
+        purpose: CodePurpose,
+        subject: &str,
+        html_intro: &str,
+        reset_link: Option<&str>,
+    ) -> Result<OtpSendResult, AppError> {
+        let email = user
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                AppError::validation_single("email", "Account does not have an email address.")
+            })?
+            .to_lowercase();
+
+        let now = Utc::now();
+        if let Some(existing) = self
+            .codes
+            .find_active_valid(&email, purpose, now)
+            .await?
+        {
+            let remaining = existing
+                .expired_at
+                .map(|exp| (exp - now).num_seconds().max(1))
+                .unwrap_or(600);
+            return Err(AppError::validation_single(
+                "code",
+                format!(
+                    "A valid verification code was already sent. Please wait {} seconds before requesting a new code.",
+                    remaining
+                ),
+            ));
+        }
+
+        let expiry_mins = self.otp_expiry_minutes().await;
+        let expires_at = now + Duration::minutes(expiry_mins);
+        let value = format!("{}", (Uuid::new_v4().as_u128() % 900_000) + 100_000);
+
+        let code = Code {
+            id: Uuid::new_v4(),
+            user_id: Some(user.id),
+            destination: email.clone(),
+            ip: None,
+            language: Language::En,
+            code_type: CodeType::Email,
+            purpose,
+            value: value.clone(),
+            expired_at: Some(expires_at),
+            used_at: None,
+            status: CodeStatus::Valid,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        };
+        self.codes.save(code).await?;
+
+        let link_html = reset_link
+            .map(|u| format!("<p><a href=\"{u}\">Reset Password Link</a></p>"))
+            .unwrap_or_default();
+        let html_body = format!(
+            "<p>{html_intro}</p><p>Code: <strong>{value}</strong> (valid for {expiry_mins} minutes)</p>{link_html}"
+        );
+        let text_body = match reset_link {
+            Some(u) => format!("{html_intro}\nCode: {value} (valid for {expiry_mins} minutes)\nLink: {u}"),
+            None => format!("{html_intro}\nCode: {value} (valid for {expiry_mins} minutes)"),
+        };
+
+        let server = self.servers.get_active().await.ok().flatten();
+        let domain = server
+            .as_ref()
+            .and_then(|s| s.domain.as_deref())
+            .unwrap_or("smtpilot.local");
+        let ehlo = server
+            .as_ref()
+            .and_then(|s| s.mail_hostname.as_deref())
+            .unwrap_or("mail.smtpilot.local")
+            .to_string();
+        let source_ip = server
+            .as_ref()
+            .and_then(|s| s.ipv4.as_deref())
+            .unwrap_or("127.0.0.1")
+            .to_string();
+        let from_email = format!("noreply@{domain}");
+        let msg_id = format!("<{}@{domain}>", Uuid::new_v4());
+
+        if let Ok(composed) = self.composer.compose(&MimeComposeInput {
+            from_name: Some("SMTPilot".to_string()),
+            from_email: from_email.clone(),
+            to_email: email.clone(),
+            subject: subject.to_string(),
+            html_body: Some(html_body),
+            text_body: Some(text_body),
+            unsubscribe_url: None,
+            message_id: msg_id,
+            attachments: Vec::new(),
+        }) {
+            let _ = self
+                .transport
+                .send(DispatchPayload {
+                    source_ip,
+                    ehlo_hostname: ehlo,
+                    from_email,
+                    to_email: email.clone(),
+                    signed_rfc822: composed.raw_rfc822,
+                })
+                .await;
+        }
+
+        let is_prod = std::env::var("APP_ENV")
+            .is_ok_and(|v| v.eq_ignore_ascii_case("production"));
+
+        Ok(OtpSendResult {
+            email,
+            expires_at,
+            cooldown_seconds: expiry_mins * 60,
+            debug_code: if is_prod { None } else { Some(value) },
+        })
+    }
+
+    pub async fn send_verify_email(&self, user_id: Uuid) -> Result<OtpSendResult, AppError> {
+        let user = self
+            .users
+            .find_active_by_id(user_id)
+            .await?
+            .ok_or_else(|| AppError::Unauthorized("User account not found.".to_string()))?;
+        if user.email_verify_at.is_some() {
+            return Err(AppError::validation_single(
+                "email",
+                "Email address is already verified.",
+            ));
+        }
+        self.issue_email_otp(
+            &user,
+            CodePurpose::VerifyEmail,
+            "Verify your SMTPilot email",
+            "Use the code below to verify your email address:",
+            None,
+        )
+        .await
+    }
+
+    pub async fn verify_email(&self, user_id: Uuid, code_val: &str) -> Result<UserWithAccess, AppError> {
+        let mut user = self
+            .users
+            .find_active_by_id(user_id)
+            .await?
+            .ok_or_else(|| AppError::Unauthorized("User account not found.".to_string()))?;
+        let email = user
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AppError::validation_single("email", "Email address is required."))?
+            .to_lowercase();
+
+        let now = Utc::now();
+        let mut code = self
+            .codes
+            .find_matching_valid(&email, CodePurpose::VerifyEmail, code_val, now)
+            .await?
+            .ok_or_else(|| {
+                AppError::validation_single("code", "Invalid or expired verification code.")
+            })?;
+
+        code.used_at = Some(now);
+        code.status = CodeStatus::Invalid;
+        code.updated_at = now;
+        self.codes.save(code).await?;
+
+        user.email_verify_at = Some(now);
+        user.updated_at = now;
+        let saved = self.users.save_user(user).await?;
+        let (roles, permissions) = self.users.get_user_roles_and_permissions(saved.id).await?;
+        Ok(UserWithAccess {
+            user: saved,
+            roles,
+            permissions,
+        })
+    }
+
+    pub async fn forgot_password(&self, email: &str) -> Result<OtpSendResult, AppError> {
+        let trimmed = email.trim().to_lowercase();
+        if !Self::is_valid_email(&trimmed) {
             return Err(AppError::validation_single(
                 "email",
                 "Please provide a valid email address.",
             ));
         }
-        Ok(trimmed.to_lowercase())
+        let user = self
+            .users
+            .find_active_by_identifier(&trimmed)
+            .await?
+            .ok_or_else(|| {
+                AppError::validation_single("email", "No active account found for this email.")
+            })?;
+        if user.email_verify_at.is_none() {
+            return Err(AppError::validation_single(
+                "email",
+                "Only verified email addresses can reset their password.",
+            ));
+        }
+
+        let server = self.servers.get_active().await.ok().flatten();
+        let base_url = server
+            .as_ref()
+            .and_then(|s| s.domain.as_deref())
+            .map(|d| format!("https://{d}"))
+            .unwrap_or_else(|| "http://localhost:5173".to_string());
+
+        let now = Utc::now();
+        if let Some(existing) = self
+            .codes
+            .find_active_valid(&trimmed, CodePurpose::ResetPassword, now)
+            .await?
+        {
+            let remaining = existing
+                .expired_at
+                .map(|exp| (exp - now).num_seconds().max(1))
+                .unwrap_or(600);
+            return Err(AppError::validation_single(
+                "code",
+                format!(
+                    "A valid reset code was already sent. Please wait {} seconds before requesting a new code.",
+                    remaining
+                ),
+            ));
+        }
+
+        // Generate code and embed in reset link
+        let reset_url_prefix = format!("{base_url}/reset-password?email={trimmed}");
+        self.issue_email_otp(
+            &user,
+            CodePurpose::ResetPassword,
+            "SMTPilot Password Reset",
+            "Use the verification code below (or open the reset link) to reset your password:",
+            Some(&reset_url_prefix),
+        )
+        .await
+    }
+
+    pub async fn reset_password(&self, dto: ResetPasswordDto) -> Result<(), AppError> {
+        let email = dto.email.trim().to_lowercase();
+        if !Self::is_valid_email(&email) {
+            return Err(AppError::validation_single(
+                "email",
+                "Please provide a valid email address.",
+            ));
+        }
+        if dto.new_password.len() < 8 {
+            return Err(AppError::validation_single(
+                "newPassword",
+                "New password must be at least 8 characters.",
+            ));
+        }
+        if dto.new_password != dto.confirm_password {
+            return Err(AppError::validation_single(
+                "confirmPassword",
+                "Passwords do not match.",
+            ));
+        }
+
+        let mut user = self
+            .users
+            .find_active_by_identifier(&email)
+            .await?
+            .ok_or_else(|| {
+                AppError::validation_single("email", "No active account found for this email.")
+            })?;
+        if user.email_verify_at.is_none() {
+            return Err(AppError::validation_single(
+                "email",
+                "Only verified email addresses can reset their password.",
+            ));
+        }
+
+        let now = Utc::now();
+        let mut code = self
+            .codes
+            .find_matching_valid(&email, CodePurpose::ResetPassword, &dto.code, now)
+            .await?
+            .ok_or_else(|| {
+                AppError::validation_single("code", "Invalid or expired reset code.")
+            })?;
+
+        code.used_at = Some(now);
+        code.status = CodeStatus::Invalid;
+        code.updated_at = now;
+        self.codes.save(code).await?;
+
+        user.password = self.hasher.hash_password(&dto.new_password)?;
+        user.updated_at = now;
+        self.users.save_user(user).await?;
+        Ok(())
+    }
+
+    pub async fn request_password_change_code(
+        &self,
+        user_id: Uuid,
+    ) -> Result<OtpSendResult, AppError> {
+        let user = self
+            .users
+            .find_active_by_id(user_id)
+            .await?
+            .ok_or_else(|| AppError::Unauthorized("User account not found.".to_string()))?;
+        if user.email_verify_at.is_none() {
+            return Err(AppError::validation_single(
+                "email",
+                "Please verify your email address before changing your password.",
+            ));
+        }
+        self.issue_email_otp(
+            &user,
+            CodePurpose::ResetPassword,
+            "SMTPilot Password Change Verification",
+            "Use the code below to confirm your password change:",
+            None,
+        )
+        .await
     }
 
     pub async fn me(&self, user_id: Uuid) -> Result<UserWithAccess, AppError> {
@@ -278,27 +645,50 @@ impl AuthService {
                 "User account is inactive.".to_string(),
             ));
         }
-
-        if dto.current_password.is_empty()
-            || !self
-                .hasher
-                .verify_password(&dto.current_password, &user.password)?
-        {
+        if user.email_verify_at.is_none() {
             return Err(AppError::validation_single(
-                "currentPassword",
-                "Current password is incorrect.",
+                "email",
+                "Please verify your email address before changing your password.",
             ));
         }
 
-        if dto.new_password.len() < 6 {
+        if dto.new_password.len() < 8 {
             return Err(AppError::validation_single(
                 "newPassword",
-                "New password must be at least 6 characters.",
+                "New password must be at least 8 characters.",
+            ));
+        }
+        if dto.new_password != dto.confirm_password {
+            return Err(AppError::validation_single(
+                "confirmPassword",
+                "Passwords do not match.",
             ));
         }
 
+        let email = user
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AppError::validation_single("email", "Email address is required."))?
+            .to_lowercase();
+
+        let now = Utc::now();
+        let mut code = self
+            .codes
+            .find_matching_valid(&email, CodePurpose::ResetPassword, &dto.code, now)
+            .await?
+            .ok_or_else(|| {
+                AppError::validation_single("code", "Invalid or expired verification code.")
+            })?;
+
+        code.used_at = Some(now);
+        code.status = CodeStatus::Invalid;
+        code.updated_at = now;
+        self.codes.save(code).await?;
+
         user.password = self.hasher.hash_password(&dto.new_password)?;
-        user.updated_at = Utc::now();
+        user.updated_at = now;
         self.users.save_user(user).await?;
         Ok(())
     }

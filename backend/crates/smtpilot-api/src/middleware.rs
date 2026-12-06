@@ -15,7 +15,10 @@ pub async fn host_enforcement_middleware(
     req: Request<Body>,
     next: Next,
 ) -> Response {
-    if req.uri().path() == "/api/v1/health" {
+    if req.uri().path() == "/api/v1/health"
+        || req.uri().path() == "/api/v1/server/status"
+        || req.uri().path().starts_with("/api/v1/media/")
+    {
         return next.run(req).await;
     }
 

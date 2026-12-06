@@ -10,6 +10,7 @@ export type AdminTab =
   | "ags-users"
   | "ags-roles"
   | "ags-permissions"
+  | "server"
   | "settings";
 
 export type UserTab =
@@ -22,14 +23,13 @@ export type UserTab =
 export type ParsedRoute =
   | { kind: "landing" }
   | { kind: "login" }
+  | { kind: "reset" }
   | { kind: "admin"; tab: AdminTab; settingsCategory: SettingCategory }
   | { kind: "user"; tab: UserTab };
 
 const SETTINGS_CATEGORIES: readonly SettingCategory[] = [
   "general",
-  "dns",
   "seo",
-  "ssl",
   "security",
   "mail",
   "notifications"
@@ -45,6 +45,7 @@ const ADMIN_TAB_PATHS: Record<AdminTab, string> = {
   "ags-users": "/admin/ags/users",
   "ags-roles": "/admin/ags/roles",
   "ags-permissions": "/admin/ags/permissions",
+  server: "/admin/server",
   settings: "/admin/settings"
 };
 
@@ -84,6 +85,10 @@ export function parseRoute(pathname: string): ParsedRoute {
 
   if (path === "/login") {
     return { kind: "login" };
+  }
+
+  if (path === "/reset-password") {
+    return { kind: "reset" };
   }
 
   if (path === "/admin" || path.startsWith("/admin/")) {

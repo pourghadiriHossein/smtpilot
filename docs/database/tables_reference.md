@@ -4,43 +4,6 @@
 
 ---
 
-### 🗄️ جدول: `tenants`
-**هدف:** نگهداری مستاجران (سازمان‌ها یا سرویس‌های استفاده‌کننده از پلتفرم در مدل Multi-Tenant SaaS) به همراه سهمیه ارسال روزانه و ماهانه.
-
-| نام ستون | توضیحات |
-| :--- | :--- |
-| `id` | شناسه یکتای UUID |
-| `name` | نام نمایشی مستاجر |
-| `slug` | نامک یکتا با فرمت `kebab-case` |
-| `status` | وضعیت مستاجر (`active`, `suspended`) |
-| `daily_quota` | سقف مجاز ارسال ایمیل در روز |
-| `monthly_quota` | سقف مجاز ارسال ایمیل در ماه |
-| `sent_today` | تعداد ایمیل‌های ارسال‌شده در روز جاری |
-| `sent_this_month` | تعداد ایمیل‌های ارسال‌شده در ماه جاری |
-| `created_at` | زمان ایجاد |
-| `updated_at` | زمان آخرین ویرایش |
-| `deleted_at` | زمان حذف نرم (Soft Delete) |
-
----
-
-### 🗄️ جدول: `api_keys`
-**هدف:** نگهداری کلیدهای دسترسی API برای هر مستاجر (ذخیره‌سازی امن به صورت هش SHA-256).
-
-| نام ستون | توضیحات |
-| :--- | :--- |
-| `id` | شناسه یکتای UUID |
-| `tenant_id` | کلید خارجی به جدول `tenants` |
-| `name` | نام دلخواه کلید |
-| `key_prefix` | پیشوند قابل نمایش کلید (مثلاً `sk_live_...`) |
-| `key_hash` | هش SHA-256 کلید (هرگز در API برگردانده نمی‌شود) |
-| `scopes` | آرایه دسترسی‌ها (مثلاً `emails:send`) |
-| `last_used_at` | آخرین زمان استفاده از کلید |
-| `created_at` | زمان ایجاد |
-| `updated_at` | زمان آخرین ویرایش |
-| `deleted_at` | زمان حذف نرم |
-
----
-
 ### 🗄️ جدول: `ip_pools`
 **هدف:** دسته‌بندی IPهای ارسال برای جداسازی ترافیک `transactional` (مثل OTP) و `marketing` (خبرنامه) جهت محافظت از اعتبار IPها.
 
@@ -80,60 +43,12 @@
 
 ---
 
-### 🗄️ جدول: `sending_domains`
-**هدف:** مدیریت دامنه‌های ارسال متعلق به هر مستاجر، کلیدهای 2048-bit RSA DKIM و وضعیت تایید رکوردهای `SPF`, `DKIM`, `DMARC`.
-
-| نام ستون | توضیحات |
-| :--- | :--- |
-| `id` | شناسه یکتای UUID |
-| `tenant_id` | کلید خارجی به جدول `tenants` |
-| `ip_pool_id` | کلید خارجی اختیاری به جدول `ip_pools` |
-| `domain` | نام دامنه (مثلاً `mail.icot.ir`) |
-| `dkim_selector` | سلکتور DKIM (پیش‌فرض `smtpilot`) |
-| `dkim_public_key` | مقدار رکورد TXT کلید عمومی DKIM برای ثبت در DNS |
-| `dkim_private_key` | کلید خصوصی PEM (هرگز در API افشا نمی‌شود) |
-| `spf_verified` | وضعیت تایید رکورد SPF |
-| `dkim_verified` | وضعیت تایید رکورد DKIM |
-| `dmarc_verified` | وضعیت تایید رکورد DMARC |
-| `status` | وضعیت دامنه (`pending`, `verified`, `failed`) |
-| `created_at` | زمان ایجاد |
-| `updated_at` | زمان آخرین ویرایش |
-| `deleted_at` | زمان حذف نرم |
-
----
-
-### 🗄️ جدول: `email_messages`
-**هدف:** ثبت لاگ کامل تمام ایمیل‌های ارسالی، IP استفاده‌شده، وضعیت امضای DKIM، تولید خودکار `text/plain`، هدر RFC 8058 و پاسخ SMTP مقصد.
-
-| نام ستون | توضیحات |
-| :--- | :--- |
-| `id` | شناسه یکتای UUID |
-| `tenant_id` | کلید خارجی به جدول `tenants` |
-| `sending_domain_id` | کلید خارجی به جدول `sending_domains` |
-| `sending_ip_id` | کلید خارجی اختیاری به جدول `sending_ips` |
-| `from_email` | آدرس فرستنده |
-| `to_email` | آدرس گیرنده |
-| `subject` | موضوع ایمیل |
-| `stream_type` | نوع جریان (`transactional`, `marketing`) |
-| `status` | وضعیت (`queued`, `delivered`, `dryRun`, `bounced`, `suppressed`, `failed`) |
-| `message_id_header` | هدر یکتای `Message-ID` |
-| `dkim_signed` | آیا پیام با DKIM امضا شده است؟ |
-| `has_text_fallback` | آیا نسخه `text/plain` در MIME وجود دارد؟ |
-| `has_unsubscribe_header` | آیا هدرهای RFC 8058 One-Click Unsubscribe درج شده‌اند؟ |
-| `smtp_response` | پاسخ سرور مقصد یا توضیح حالت Dry-Run / Suppression |
-| `created_at` | زمان ایجاد |
-| `updated_at` | زمان آخرین ویرایش |
-| `deleted_at` | زمان حذف نرم |
-
----
-
 ### 🗄️ جدول: `suppressions`
 **هدف:** لیست توقف گیرندگان (Hard Bounce، شکایت اسپم، لغو اشتراک یا مسدودسازی دستی) برای جلوگیری از ارسال مجدد و حفظ اعتبار IP.
 
 | نام ستون | توضیحات |
 | :--- | :--- |
 | `id` | شناسه یکتای UUID |
-| `tenant_id` | کلید خارجی به جدول `tenants` |
 | `email` | ایمیل مسدودشده (به صورت lowercase) |
 | `reason` | دلیل (`hardBounce`, `spamComplaint`, `unsubscribe`, `manual`) |
 | `detail` | کد خطای تشخیصی یا توضیح بیشتر |
@@ -144,12 +59,11 @@
 ---
 
 ### 🗄️ جدول: `webhook_endpoints`
-**هدف:** ثبت آدرس‌های Webhook هر مستاجر برای اطلاع‌رسانی لحظه‌ای رویدادهای تحویل، Bounce و شکایت اسپم.
+**هدف:** ثبت آدرس‌های Webhook سیستم برای اطلاع‌رسانی لحظه‌ای رویدادهای تحویل، Bounce و شکایت اسپم.
 
 | نام ستون | توضیحات |
 | :--- | :--- |
 | `id` | شناسه یکتای UUID |
-| `tenant_id` | کلید خارجی به جدول `tenants` |
 | `url` | آدرس HTTP/HTTPS مقصد وب‌هوک |
 | `events` | آرایه رویدادهای مشترک‌شده |
 | `secret` | کلید امضای HMAC وب‌هوک (`whsec_...`) |
@@ -166,7 +80,6 @@
 | نام ستون | توضیحات |
 | :--- | :--- |
 | `id` | شناسه یکتای UUID |
-| `tenant_id` | کلید خارجی اختیاری به جدول `tenants` |
 | `event_type` | نوع رویداد (`hardBounce`, `softBounce`, `spamComplaint`, `inboundReply`) |
 | `sender_email` | فرستنده گزارش (مثلاً `mailer-daemon@...`) |
 | `recipient_email` | آدرس گیرنده آسیب‌دیده |
@@ -186,7 +99,7 @@
 | `id` | شناسه یکتای UUID |
 | `method` | متد HTTP (`get`, `post`, `put`, `patch`, `delete`) |
 | `service` | نام سرویس مالک (`ags` یا `mail`) |
-| `path` | الگوی Regex مسیر اندپوینت (مثلاً `^api/v1/tenants/[^/]+$`) |
+| `path` | الگوی Regex مسیر اندپوینت (مثلاً `^api/v1/ip-pools/[^/]+$`) |
 | `need_authentication` | آیا نیاز به توکن / لاگین بودن دارد؟ |
 | `need_authorization` | آیا نیاز به بررسی دسترسی (ACL) دارد؟ |
 | `created_at` | زمان ایجاد |
@@ -401,6 +314,51 @@
 | `dkim_signed` | آیا ایمیل با کلید DKIM دامنه امضا شده است |
 | `status` | وضعیت ارسال (`queued`, `dry_run`, `delivered`, `failed`) |
 | `smtp_response` | پاسخ متنی سرور یا لاگ درای‌ران (اختیاری) |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `servers`
+**هدف:** نگهداری رکورد تک‌ردیفه وضعیت سرور (`without_super_admin` / `init` / `active` / `inactive`)، دامنه، IPهای سرور، دیسک ذخیره‌سازی (`local` / `s3`)، وضعیت گواهی داخلی Certbot SSL و تاریخ انقضا و مراحل راه‌اندازی در `meta.steps` (`20261205000002`, `20261206000001`).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `status` | وضعیت سرور (`without_super_admin`, `init`, `active`, `inactive`) |
+| `domain` | دامنه اصلی پنل |
+| `mail_hostname` | هاست‌نیم ایمیل سرور (مثل `mail.smart-space.xyz`) |
+| `ipv4` | آدرس IPv4 سرور |
+| `ipv6` | آدرس IPv6 اختیاری سرور |
+| `enforce_domain_only` | مسدودسازی دسترسی مستقیم با IP پس از فعال‌سازی SSL |
+| `ssl_status` | وضعیت گواهی SSL (`pending`, `active`, `expired`, `failed`) |
+| `ssl_certbot_email` | ایمیل ثبت‌شده برای Certbot |
+| `ssl_privkey_path` | مسیر کلید خصوصی گواهی SSL |
+| `ssl_fullchain_path` | مسیر زنجیره کامل گواهی SSL |
+| `ssl_expires_at` | تاریخ انقضای گواهی SSL |
+| `storage_disk` | دیسک ذخیره‌سازی فایل‌ها (`local` یا `s3`) |
+| `meta` | JSON مراحل راه‌اندازی (`steps`) |
+| `created_at` | زمان ایجاد |
+| `updated_at` | زمان آخرین ویرایش |
+| `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `media`
+**هدف:** نگهداری متادیتای فایل‌های آپلودشده و ضمیمه‌های Offload شده روی دیسک لوکال یا S3 (`20261206000001`).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `disk` | نام دیسک ذخیره‌سازی (`local` یا `s3`) |
+| `object_key` | کلید/مسیر فایل در دیسک یا باکت S3 |
+| `original_name` | نام اصلی فایل |
+| `extension` | پسوند فایل |
+| `mime_type` | نوع MIME فایل |
+| `size` | حجم فایل به بایت |
+| `checksum` | هش SHA-256 فایل |
+| `meta` | متادیتای JSON فایل (مثل `scope` و `domain`) |
 | `created_at` | زمان ایجاد |
 | `updated_at` | زمان آخرین ویرایش |
 | `deleted_at` | زمان حذف نرم (Soft Delete) |

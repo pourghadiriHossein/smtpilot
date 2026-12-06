@@ -7,7 +7,10 @@ pub mod jwt;
 pub mod mime_dkim;
 pub mod password_hasher;
 pub mod postgres;
+pub mod s3_storage;
+pub mod server_probe;
 pub mod transport;
+pub mod webhook_dispatcher;
 
 pub use auth_stub::{BearerStubAuthenticator, SubjectPermissionAuthorizer};
 pub use certbot::SystemCertbotManager;
@@ -17,4 +20,7 @@ pub use jwt::{Hs256TokenService, JwtTokenAuthenticator};
 pub use mime_dkim::{RsaDkimSigner, StalwartBounceParser, StalwartMimeComposer};
 pub use password_hasher::Argon2PasswordHasher;
 pub use postgres::{PgConnectionConfig, PgStore};
+pub use s3_storage::{NoopObjectStorage, S3ObjectStorage};
+pub use server_probe::{StubServerProbe, SystemServerProbe};
 pub use transport::{DryRunOrSmtpTransport, SmtpTlsMode, SmtpTransportConfig, TransportMode};
+pub use webhook_dispatcher::{HttpWebhookDispatcher, NoopWebhookDispatcher};

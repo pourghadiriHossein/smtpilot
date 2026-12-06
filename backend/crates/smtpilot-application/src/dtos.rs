@@ -1,46 +1,9 @@
 use serde::{Deserialize, Serialize};
 use smtpilot_domain::{
     InboundEventType, IpStatus, MailAccountStatus, ManagedDomainStatus, PatchField,
-    SettingCategory, StreamType, SuppressionReason, TenantStatus, UserStatus,
+    SettingCategory, StreamType, SuppressionReason, UserStatus,
 };
 use uuid::Uuid;
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateTenantDto {
-    pub name: String,
-    pub slug: String,
-    pub daily_quota: Option<u32>,
-    pub monthly_quota: Option<u32>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateTenantDto {
-    #[serde(default)]
-    pub name: PatchField<String>,
-    #[serde(default)]
-    pub status: PatchField<TenantStatus>,
-    #[serde(default)]
-    pub daily_quota: PatchField<u32>,
-    #[serde(default)]
-    pub monthly_quota: PatchField<u32>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateApiKeyDto {
-    pub tenant_id: Uuid,
-    pub name: String,
-    pub scopes: Option<Vec<String>>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreatedApiKeyResponse {
-    pub api_key: smtpilot_domain::ApiKey,
-    pub plain_text_key: String,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,49 +57,7 @@ pub struct ScanSubnetDto {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CreateSendingDomainDto {
-    pub tenant_id: Uuid,
-    pub ip_pool_id: Option<Uuid>,
-    pub domain: String,
-    pub dkim_selector: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateSendingDomainDto {
-    #[serde(default)]
-    pub ip_pool_id: PatchField<Uuid>,
-    #[serde(default)]
-    pub dkim_selector: PatchField<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SendEmailDto {
-    pub tenant_id: Uuid,
-    pub from_name: Option<String>,
-    pub from_email: String,
-    pub to_email: String,
-    pub subject: String,
-    pub html_body: Option<String>,
-    pub text_body: Option<String>,
-    pub stream_type: Option<StreamType>,
-    pub unsubscribe_url: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MimePreviewResponse {
-    pub raw_rfc822: String,
-    pub has_text_fallback: bool,
-    pub has_unsubscribe_header: bool,
-    pub dkim_signed: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct CreateSuppressionDto {
-    pub tenant_id: Uuid,
     pub email: String,
     pub reason: SuppressionReason,
     pub detail: Option<String>,
@@ -145,7 +66,6 @@ pub struct CreateSuppressionDto {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateWebhookDto {
-    pub tenant_id: Uuid,
     pub url: String,
     pub events: Option<Vec<String>>,
 }
@@ -164,7 +84,6 @@ pub struct UpdateWebhookDto {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IngestInboundDto {
-    pub tenant_id: Option<Uuid>,
     pub raw_email: Option<String>,
     pub event_type: Option<InboundEventType>,
     pub sender_email: Option<String>,
@@ -175,7 +94,7 @@ pub struct IngestInboundDto {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardStats {
-    pub total_tenants: usize,
+    pub total_users: usize,
     pub active_ips: usize,
     pub paused_or_blacklisted_ips: usize,
     pub verified_domains: usize,
@@ -322,14 +241,43 @@ pub struct UpdateProfileDto {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeOwnPasswordDto {
-    pub current_password: String,
+    pub code: String,
     pub new_password: String,
+    pub confirm_password: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyEmailCodeDto {
+    pub code: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetPasswordDto {
+    pub email: String,
+    pub code: String,
+    pub new_password: String,
+    pub confirm_password: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateMyDomainDto {
     pub domain: String,
+    #[serde(default)]
+    pub bimi_logo_url: Option<String>,
+    #[serde(default)]
+    pub bimi_vmc_url: Option<String>,
+    #[serde(default)]
+    pub bimi_media_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadBimiLogoDto {
+    pub filename: String,
+    pub content_base64: String,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -369,6 +317,15 @@ pub struct UpdateMailAccountDto {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EmailAttachmentDto {
+    pub filename: String,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    pub content_base64: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SendMailboxEmailDto {
     pub mail_account_id: Uuid,
     pub to_email: String,
@@ -376,4 +333,76 @@ pub struct SendMailboxEmailDto {
     pub html_body: Option<String>,
     pub text_body: Option<String>,
     pub unsubscribe_url: Option<String>,
+    #[serde(default)]
+    pub stream_type: Option<StreamType>,
+    #[serde(default)]
+    pub attachments: Vec<EmailAttachmentDto>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupAdminDto {
+    pub username: String,
+    pub email: String,
+    pub password: String,
+    pub confirm_password: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupDomainDto {
+    pub domain: String,
+    pub ipv4: String,
+    #[serde(default)]
+    pub ipv6: Option<String>,
+    #[serde(default)]
+    pub mail_hostname: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupSslDto {
+    pub email: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupStorageDto {
+    pub disk: String,
+    #[serde(default)]
+    pub s3_endpoint: Option<String>,
+    #[serde(default)]
+    pub s3_region: Option<String>,
+    #[serde(default)]
+    pub s3_bucket: Option<String>,
+    #[serde(default)]
+    pub s3_access_key: Option<String>,
+    #[serde(default)]
+    pub s3_secret_key: Option<String>,
+    #[serde(default)]
+    pub s3_public_base_url: Option<String>,
+    #[serde(default)]
+    pub s3_force_path_style: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupMailVerifyDto {
+    #[serde(default)]
+    pub confirm_activate: bool,
+    #[serde(default)]
+    pub force_activate: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateServerDto {
+    #[serde(default)]
+    pub status: PatchField<smtpilot_domain::ServerStatus>,
+    #[serde(default)]
+    pub ipv6: PatchField<String>,
+    #[serde(default)]
+    pub enforce_domain_only: PatchField<bool>,
+    #[serde(default)]
+    pub ssl_certbot_email: PatchField<String>,
 }

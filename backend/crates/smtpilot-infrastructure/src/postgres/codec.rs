@@ -1,8 +1,7 @@
 use smtpilot_domain::{
-    AppError, DeliveryStatus, DnsRecordType, DnsRecordVerificationStatus, DomainDnsStatus,
-    DomainStatus, InboundEventType, IpStatus, MailAccountStatus, MailLogStatus,
-    ManagedDomainStatus, SettingCategory, StreamType, SuppressionReason, TenantStatus, TrashFilter,
-    UserStatus,
+    AppError, DnsRecordType, DnsRecordVerificationStatus, DomainDnsStatus, InboundEventType,
+    IpStatus, MailAccountStatus, MailLogStatus, ManagedDomainStatus, ServerSslStatus, ServerStatus,
+    SettingCategory, StreamType, SuppressionReason, TrashFilter, UserStatus,
 };
 
 pub(crate) fn trash_sql(filter: TrashFilter) -> &'static str {
@@ -23,21 +22,6 @@ pub(crate) fn from_i32_u32(val: i32, col: &str) -> Result<u32, AppError> {
 
 pub(crate) fn from_i32_u8(val: i32, col: &str) -> Result<u8, AppError> {
     u8::try_from(val).map_err(|_| AppError::Internal(format!("Out-of-range integer in column '{}'.", col)))
-}
-
-pub(crate) fn tenant_status_to_db(v: &TenantStatus) -> &'static str {
-    match v {
-        TenantStatus::Active => "active",
-        TenantStatus::Suspended => "suspended",
-    }
-}
-
-pub(crate) fn tenant_status_from_db(s: &str) -> Result<TenantStatus, AppError> {
-    match s {
-        "active" => Ok(TenantStatus::Active),
-        "suspended" => Ok(TenantStatus::Suspended),
-        _ => Err(AppError::Internal(format!("Unknown tenant status '{}'.", s))),
-    }
 }
 
 pub(crate) fn user_status_to_db(v: UserStatus) -> &'static str {
@@ -136,46 +120,6 @@ pub(crate) fn ip_status_from_db(s: &str) -> Result<IpStatus, AppError> {
     }
 }
 
-pub(crate) fn domain_status_to_db(v: &DomainStatus) -> &'static str {
-    match v {
-        DomainStatus::Pending => "pending",
-        DomainStatus::Verified => "verified",
-        DomainStatus::Failed => "failed",
-    }
-}
-
-pub(crate) fn domain_status_from_db(s: &str) -> Result<DomainStatus, AppError> {
-    match s {
-        "pending" => Ok(DomainStatus::Pending),
-        "verified" => Ok(DomainStatus::Verified),
-        "failed" => Ok(DomainStatus::Failed),
-        _ => Err(AppError::Internal(format!("Unknown domain status '{}'.", s))),
-    }
-}
-
-pub(crate) fn delivery_status_to_db(v: &DeliveryStatus) -> &'static str {
-    match v {
-        DeliveryStatus::Queued => "queued",
-        DeliveryStatus::Delivered => "delivered",
-        DeliveryStatus::DryRun => "dry_run",
-        DeliveryStatus::Bounced => "bounced",
-        DeliveryStatus::Suppressed => "suppressed",
-        DeliveryStatus::Failed => "failed",
-    }
-}
-
-pub(crate) fn delivery_status_from_db(s: &str) -> Result<DeliveryStatus, AppError> {
-    match s {
-        "queued" => Ok(DeliveryStatus::Queued),
-        "delivered" => Ok(DeliveryStatus::Delivered),
-        "dry_run" => Ok(DeliveryStatus::DryRun),
-        "bounced" => Ok(DeliveryStatus::Bounced),
-        "suppressed" => Ok(DeliveryStatus::Suppressed),
-        "failed" => Ok(DeliveryStatus::Failed),
-        _ => Err(AppError::Internal(format!("Unknown delivery status '{}'.", s))),
-    }
-}
-
 pub(crate) fn suppression_reason_to_db(v: &SuppressionReason) -> &'static str {
     match v {
         SuppressionReason::HardBounce => "hard_bounce",
@@ -232,15 +176,30 @@ pub(crate) fn mail_log_status_from_db(s: &str) -> Result<MailLogStatus, AppError
         .ok_or_else(|| AppError::Internal(format!("Unknown mail log status '{}'.", s)))
 }
 
+pub fn server_status_to_db(v: &ServerStatus) -> &'static str {
+    v.as_str()
+}
+
+pub fn server_status_from_db(s: &str) -> Result<ServerStatus, AppError> {
+    ServerStatus::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown server status '{}'.", s)))
+}
+
+pub fn server_ssl_status_to_db(v: &ServerSslStatus) -> &'static str {
+    v.as_str()
+}
+
+pub fn server_ssl_status_from_db(s: &str) -> Result<ServerSslStatus, AppError> {
+    ServerSslStatus::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown server ssl status '{}'.", s)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn enum_round_trips_match_db_snake_case() {
-        for v in [TenantStatus::Active, TenantStatus::Suspended] {
-            assert_eq!(tenant_status_from_db(tenant_status_to_db(&v)).unwrap(), v);
-        }
         for v in [StreamType::Transactional, StreamType::Marketing] {
             assert_eq!(stream_type_from_db(stream_type_to_db(&v)).unwrap(), v);
         }
@@ -251,19 +210,6 @@ mod tests {
             IpStatus::Blacklisted,
         ] {
             assert_eq!(ip_status_from_db(ip_status_to_db(&v)).unwrap(), v);
-        }
-        for v in [DomainStatus::Pending, DomainStatus::Verified, DomainStatus::Failed] {
-            assert_eq!(domain_status_from_db(domain_status_to_db(&v)).unwrap(), v);
-        }
-        for v in [
-            DeliveryStatus::Queued,
-            DeliveryStatus::Delivered,
-            DeliveryStatus::DryRun,
-            DeliveryStatus::Bounced,
-            DeliveryStatus::Suppressed,
-            DeliveryStatus::Failed,
-        ] {
-            assert_eq!(delivery_status_from_db(delivery_status_to_db(&v)).unwrap(), v);
         }
         for v in [
             SuppressionReason::HardBounce,

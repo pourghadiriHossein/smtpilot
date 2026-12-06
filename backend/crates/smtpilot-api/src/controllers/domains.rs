@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use smtpilot_application::{
     CreateMyDomainDto, DnsRecordListFilter, IssueSslDto, ManagedDomainListFilter,
-    PanelDomainActionDto, UpdateManagedDomainDto,
+    PanelDomainActionDto, UpdateManagedDomainDto, UploadBimiLogoDto,
 };
 use smtpilot_domain::{AppError, AuthenticatedSubject, JsonApiQueryOptions, PlatformService};
 
@@ -171,6 +171,23 @@ pub async fn create_my_domain(
     Ok(created_response(
         "Domain created successfully.",
         json!({ "domain": domain, "dnsRecords": dns_records }),
+    ))
+}
+
+pub async fn upload_my_bimi_logo(
+    State(state): State<AppState>,
+    Extension(subject): Extension<AuthenticatedSubject>,
+    Json(dto): Json<UploadBimiLogoDto>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let user_id = Uuid::parse_str(&subject.subject_id)
+        .map_err(|_| HttpError(AppError::Unauthorized("Invalid user session.".to_string())))?;
+    let uploaded = state
+        .managed_domains
+        .upload_bimi_logo(user_id, &dto)
+        .await?;
+    Ok(created_response(
+        "BIMI logo uploaded successfully.",
+        json!({ "media": uploaded.media, "url": uploaded.url }),
     ))
 }
 
@@ -351,6 +368,17 @@ pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
                 true,
             ),
             install_certbot,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Post,
+                Domain,
+                "/api/v1/my-domains/bimi-logo",
+                &[],
+                true,
+                false,
+            ),
+            upload_my_bimi_logo,
         )
         .register(
             RegistryEndpoint::new(

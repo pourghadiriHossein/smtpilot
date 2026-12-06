@@ -1,0 +1,52 @@
+# 🪣 راهنمای ذخیره‌سازی S3 در `smtpilot` و Stalwart
+
+`smtpilot` از تمام سرویس‌های سازگار با **S3** (مانند **MinIO**، **آروان‌کلود S3**، **Cloudflare R2** و **AWS S3**) با امضای استاندارد **AWS SigV4** پشتیبانی می‌کند.
+
+---
+
+## ۱. تنظیمات S3 در پنل ادمین `smtpilot` (`تنظیمات سیستم -> ایمیل`)
+
+تنظیمات زیر بدون نیاز به ری‌استارت سرور، در لحظه قابل تغییر هستند (`backend/registries/settings.json`):
+
+| کلید تنظیم | توضیحات | مثال (آروان‌کلود / MinIO) |
+| :--- | :--- | :--- |
+| `mail.s3_enabled` | فعال/غیرفعال‌سازی S3 | `true` |
+| `mail.s3_endpoint` | آدرس Endpoint سرویس S3 | `https://s3.ir-thr-at1.arvanstorage.ir` یا `http://127.0.0.1:9000` |
+| `mail.s3_region` | ناحیه (Region) | `us-east-1` |
+| `mail.s3_bucket` | نام باکت (Bucket) | `smtpilot-files` |
+| `mail.s3_access_key` | کلید دسترسی (`Access Key`) | `...` |
+| `mail.s3_secret_key` | کلید محرمانه (`Secret Key` — مخفی در API) | `...` |
+| `mail.s3_public_base_url` | دامنه عمومی/CDN باکت برای فایل‌های لوگوی BIMI (اختیاری) | `https://cdn.smart-space.xyz` |
+| `mail.s3_force_path_style` | استفاده از سبک مسیر (`endpoint/bucket/key`) برای MinIO و آروان | `true` |
+
+### کاربردهای خودکار S3 در `smtpilot`:
+1. **پیوست‌های حجیم در ارسال ایمیل (بیشتر از ۱۵ تا ۵۰ مگابایت):**
+   - فایل‌های تا **۱۵ مگابایت** مستقیم از حافظه (RAM) در بدنه MIME ایمیل قرار می‌گیرند.
+   - اگر مجموع پیوست‌ها از **۱۵ مگابایت** بیشتر شود (تا ۵۰ مگابایت)، `smtpilot` فایل‌ها را در S3 آپلود کرده و **لینک دانلود امضاشده با اعتبار ۷ روز (Presigned URL)** را داخل متن ایمیل قرار می‌دهد تا سرورهای مقصد (مانند Gmail) ایمیل را به‌دلیل حجم بالا رد نکنند.
+2. **آپلود مستقیم لوگوی BIMI (`SVG`):**
+   - در فرم افزودن دامنه کاربران، دکمه **آپلود SVG در S3** فایل `.svg` را اعتبارسنجی کرده، در باکت S3 آپلود می‌کند و لینک آن را در رکورد `default._bimi.<domain>` قرار می‌دهد.
+
+---
+
+## ۲. اتصال صندوق‌های ایمیل Stalwart (IMAP / Thunderbird) به S3
+
+اگر می‌خواهید ایمیل‌ها و فایل‌های پیوستی صندوق‌های کاربری (دریافت/ارسال با Thunderbird یا کلاینت IMAP) به‌جای دیسک VPS روی **S3 / MinIO** ذخیره شوند، در فایل تنظیمات Stalwart (`config.toml` داخل حجم `/opt/stalwart-mail/etc/config.toml` یا از پنل ادمین Stalwart در `Storage -> Blob Store`) تنظیمات زیر را قرار دهید:
+
+```toml
+[storage]
+data = "rocksdb"
+fts = "rocksdb"
+blob = "s3"
+lookup = "rocksdb"
+directory = "internal"
+
+[store."s3"]
+type = "s3"
+bucket = "stalwart-blobs"
+region = "us-east-1"
+endpoint = "https://s3.ir-thr-at1.arvanstorage.ir" # یا آدرس MinIO مثل http://minio:9000
+access-key = "YOUR_ACCESS_KEY"
+secret-key = "YOUR_SECRET_KEY"
+```
+
+> **نکته:** با این تنظیم، تمام ایمیل‌ها و فایل‌های پیوست صندوق‌ها روی S3 ذخیره می‌شوند و فضای هارد VPS شما فقط برای ایندکس سبک و متادیتا مصرف می‌شود.

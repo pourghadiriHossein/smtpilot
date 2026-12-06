@@ -1,45 +1,65 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { AuthPage } from "./components/AuthPage";
 import { LandingPage } from "./components/LandingPage";
+import { ServerSetupWizard } from "./components/ServerSetupWizard";
 import { AjaxProgressBar } from "./components/UiFeedback";
 import { UserDashboard } from "./components/UserDashboard";
 import { useLang } from "./hooks/useLang";
+import { createTranslator } from "./i18n";
 import { useRouter } from "./hooks/useRouter";
 import { useTheme } from "./hooks/useTheme";
 import { adminTabPath, resolveSafeRedirect, userTabPath } from "./routing/routes";
 import { api, getStoredToken, setStoredToken } from "./services/api";
-import type { AuthUser } from "./types/api";
+import type { AuthUser, ServerPublicStatus } from "./types/api";
 
 export default function App() {
   const { lang, setLang } = useLang();
+  const tr = createTranslator(lang);
   const { theme, toggleTheme } = useTheme();
   const { pathname, search, route, navigate } = useRouter();
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isNewUser, setIsNewUser] = useState(false);
-  const [authChecked, setAuthChecked] = useState<boolean>(() => !getStoredToken());
+  const [serverStatus, setServerStatus] = useState<ServerPublicStatus | null>(null);
+  const [serverError, setServerError] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
 
-  useEffect(() => {
+  const loadBootstrapState = useCallback(() => {
+    setAuthChecked(false);
+    setServerError(false);
     const token = getStoredToken();
-    if (!token) {
-      setAuthChecked(true);
-      return;
-    }
+    const statusPromise = api
+      .getServerStatus()
+      .then((srv) => ({ ok: true as const, srv }))
+      .catch(() => ({ ok: false as const, srv: null }));
+    const mePromise = token
+      ? api.me().catch(() => {
+          setStoredToken(null);
+          return null;
+        })
+      : Promise.resolve(null);
 
-    api
-      .me()
-      .then((res) => {
-        setUser(res.user);
-      })
-      .catch(() => {
-        setStoredToken(null);
-        setUser(null);
+    Promise.all([statusPromise, mePromise])
+      .then(([statusRes, meRes]) => {
+        if (statusRes.ok && statusRes.srv) {
+          setServerStatus(statusRes.srv);
+          setServerError(false);
+        } else {
+          setServerStatus(null);
+          setServerError(true);
+        }
+        if (meRes) setUser(meRes.user);
+        else setUser(null);
       })
       .finally(() => {
         setAuthChecked(true);
       });
   }, []);
+
+  useEffect(() => {
+    loadBootstrapState();
+  }, [loadBootstrapState]);
 
   const isAdmin = Boolean(user?.roles.includes("superAdmin"));
   const defaultPanelPath = isAdmin ? "/admin" : "/dashboard";
@@ -90,13 +110,73 @@ export default function App() {
         <div className="w-8 h-8 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
       </div>
     );
-  } else if (route.kind === "login") {
+  } else if (serverError || !serverStatus) {
+    content = (
+      <div
+        dir={lang === "fa" ? "rtl" : "ltr"}
+        className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-6"
+      >
+        <div className="max-w-md w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-center space-y-4 shadow-sm">
+          <h1 className="text-lg font-bold">{tr("serverUnavailableTitle")}</h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            {tr("serverUnavailableDesc")}
+          </p>
+          <button
+            type="button"
+            onClick={loadBootstrapState}
+            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold cursor-pointer"
+          >
+            {tr("retryBtn")}
+          </button>
+        </div>
+      </div>
+    );
+  } else if (serverStatus.status === "withoutSuperAdmin" || !serverStatus.steps.adminCreated) {
+    content = (
+      <ServerSetupWizard
+        lang={lang}
+        onToggleLang={toggleLang}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        serverStatus={serverStatus}
+        isSuperAdmin={false}
+        onStatusUpdated={(next) => setServerStatus(next)}
+        onRequireLogin={() => navigate("/", { replace: true })}
+        onCompleted={() => navigate("/", { replace: true })}
+      />
+    );
+  } else if (
+    serverStatus.status === "init" &&
+    route.kind !== "login" &&
+    route.kind !== "reset" &&
+    (!serverStatus.steps.adminCreated || isAdmin)
+  ) {
+    content = (
+      <ServerSetupWizard
+        lang={lang}
+        onToggleLang={toggleLang}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        serverStatus={serverStatus}
+        isSuperAdmin={isAdmin}
+        onStatusUpdated={(next) => setServerStatus(next)}
+        onRequireLogin={() => navigate("/login")}
+        onCompleted={() => navigate("/admin", { replace: true })}
+        onLogout={user ? handleLogout : undefined}
+      />
+    );
+  } else if (route.kind === "login" || route.kind === "reset") {
+    const params = new URLSearchParams(search);
     content = (
       <AuthPage
         lang={lang}
         onToggleLang={toggleLang}
         theme={theme}
         onToggleTheme={toggleTheme}
+        serverStatus={serverStatus.status}
+        initialMode={route.kind === "reset" ? "reset" : "auth"}
+        initialResetEmail={params.get("email") ?? undefined}
+        initialResetCode={params.get("code") ?? undefined}
         onAuthenticated={handleAuthenticated}
         onBackHome={() => navigate("/")}
       />

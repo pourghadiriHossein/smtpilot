@@ -49,6 +49,12 @@ export function ManagedDomainsPanel({
 
   // Create domain form (for user scope)
   const [newDomain, setNewDomain] = useState("");
+  const [showBimi, setShowBimi] = useState(false);
+  const [bimiLogoUrl, setBimiLogoUrl] = useState("");
+  const [bimiMediaId, setBimiMediaId] = useState("");
+  const [bimiVmcUrl, setBimiVmcUrl] = useState("");
+  const [uploadingBimi, setUploadingBimi] = useState(false);
+  const bimiFileInputRef = useRef<HTMLInputElement | null>(null);
   const [creating, setCreating] = useState(false);
 
   // Action loading states
@@ -148,8 +154,17 @@ export function ManagedDomainsPanel({
     if (!trimmed) return;
     setCreating(true);
     try {
-      const res = await api.createMyDomain({ domain: trimmed });
+      const res = await api.createMyDomain({
+        domain: trimmed,
+        bimiLogoUrl: bimiLogoUrl.trim() || undefined,
+        bimiMediaId: bimiMediaId || undefined,
+        bimiVmcUrl: bimiVmcUrl.trim() || undefined
+      });
       setNewDomain("");
+      setBimiLogoUrl("");
+      setBimiMediaId("");
+      setBimiVmcUrl("");
+      setShowBimi(false);
       setDomainsPage(1);
       onNotice("ok", tr("domainAndDnsCreated"));
       await loadDomains(1, domainFilters);
@@ -326,26 +341,106 @@ export function ManagedDomainsPanel({
       {scope === "user" && (
         <form
           onSubmit={handleCreateDomain}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-wrap items-center gap-3"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3"
         >
-          <div className="flex items-center gap-2 text-sm font-semibold me-2">
-            <Plus className="w-4 h-4 text-emerald-500" />
-            {tr("addNewDomain")}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold me-2">
+              <Plus className="w-4 h-4 text-emerald-500" />
+              {tr("addNewDomain")}
+            </div>
+            <input
+              value={newDomain}
+              onChange={(e) => setNewDomain(e.target.value)}
+              placeholder={tr("domainInputPlaceholder")}
+              className="flex-1 min-w-[220px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="button"
+              onClick={() => setShowBimi((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
+            >
+              {tr("bimiOptionalToggle")}
+            </button>
+            <button
+              type="submit"
+              disabled={creating}
+              className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {creating ? <ButtonSpinner className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              {creating ? tr("creating") : tr("addDomain")}
+            </button>
           </div>
-          <input
-            value={newDomain}
-            onChange={(e) => setNewDomain(e.target.value)}
-            placeholder={tr("domainInputPlaceholder")}
-            className="flex-1 min-w-[220px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500"
-          />
-          <button
-            type="submit"
-            disabled={creating}
-            className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
-          >
-            {creating ? <ButtonSpinner className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-            {creating ? tr("creating") : tr("addDomain")}
-          </button>
+          {showBimi && (
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="flex gap-2">
+                  <input
+                    value={bimiLogoUrl}
+                    onChange={(e) => setBimiLogoUrl(e.target.value)}
+                    placeholder={tr("bimiLogoUrlPlaceholder")}
+                    className="flex-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-xs font-mono focus:outline-none focus:border-emerald-500"
+                    dir="ltr"
+                  />
+                  <input
+                    ref={bimiFileInputRef}
+                    type="file"
+                    accept=".svg,image/svg+xml"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      if (!file.name.toLowerCase().endsWith(".svg") || file.size > 512 * 1024) {
+                        onNotice("err", tr("bimiSvgOnlyErr"));
+                        e.target.value = "";
+                        return;
+                      }
+                      setUploadingBimi(true);
+                      try {
+                        const buf = await file.arrayBuffer();
+                        const bytes = new Uint8Array(buf);
+                        let bin = "";
+                        const chunk = 0x8000;
+                        for (let i = 0; i < bytes.length; i += chunk) {
+                          bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+                        }
+                        const res = await api.uploadBimiLogo({
+                          filename: file.name,
+                          contentBase64: btoa(bin)
+                        });
+                        setBimiLogoUrl(res.url);
+                        setBimiMediaId(res.media.id);
+                        onNotice("ok", tr("bimiUploadedOk"));
+                      } catch (err) {
+                        onNotice("err", (err as Error).message);
+                      } finally {
+                        setUploadingBimi(false);
+                        e.target.value = "";
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingBimi}
+                    onClick={() => bimiFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer shrink-0 disabled:opacity-60"
+                  >
+                    {uploadingBimi && <ButtonSpinner className="w-3.5 h-3.5" />}
+                    {tr("uploadBimiSvgBtn")}
+                  </button>
+                </div>
+                <input
+                  value={bimiVmcUrl}
+                  onChange={(e) => setBimiVmcUrl(e.target.value)}
+                  placeholder={tr("bimiVmcUrlPlaceholder")}
+                  className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-xs font-mono focus:outline-none focus:border-emerald-500"
+                  dir="ltr"
+                />
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tr("bimiHelpHint")}
+              </p>
+            </div>
+          )}
         </form>
       )}
 

@@ -52,6 +52,7 @@ pub fn build_router(state: AppState) -> Router {
     }
 
     router
+        .layer(axum::extract::DefaultBodyLimit::max(70 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             middleware::host_enforcement_middleware,

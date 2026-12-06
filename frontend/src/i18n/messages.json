@@ -758,5 +758,473 @@
   "viaRole": {
     "en": "via role",
     "fa": "از نقش"
+  },
+  "ipPoolsTitle": {
+    "en": "IP Pools (OTP vs Marketing)",
+    "fa": "استخرهای IP (تراکنشی / تبلیغاتی)"
+  },
+  "poolNamePlaceholder": {
+    "en": "Pool name (e.g. otp-pool)",
+    "fa": "نام استخر (مثلاً otp-pool)"
+  },
+  "createPool": {
+    "en": "Create Pool",
+    "fa": "ساخت استخر"
+  },
+  "streamTransactional": {
+    "en": "Transactional (OTP / Auth)",
+    "fa": "تراکنشی (OTP / تاییدیه)"
+  },
+  "streamMarketing": {
+    "en": "Marketing (Bulk / Promo)",
+    "fa": "تبلیغاتی (خبرنامه / کمپین)"
+  },
+  "streamDefault": {
+    "en": "Default Server IP",
+    "fa": "IP پیش‌فرض سرور"
+  },
+  "sendStreamLabel": {
+    "en": "Delivery Stream (IP Pool)",
+    "fa": "مسیر ارسال (استخر IP)"
+  },
+  "addSendingIpTitle": {
+    "en": "Register Sending IP",
+    "fa": "افزودن IP ارسال"
+  },
+  "addSendingIp": {
+    "en": "Add IP",
+    "fa": "افزودن IP"
+  },
+  "ehloHostnamePlaceholder": {
+    "en": "EHLO hostname (e.g. mta1.domain.com)",
+    "fa": "هاست‌نیم EHLO (مثلاً mta1.domain.com)"
+  },
+  "dailyLimitPlaceholder": {
+    "en": "Daily limit",
+    "fa": "سقف روزانه"
+  },
+  "scanServerIps": {
+    "en": "Scan Server IPs",
+    "fa": "اسکن IPهای سرور"
+  },
+  "scanServerIpsDesc": {
+    "en": "Checks PTR, FCrDNS, and 19 DNSBL blacklists for your configured server IP and registered sending IPs.",
+    "fa": "بررسی PTR، FCrDNS و ۱۹ بلک‌لیست DNSBL برای IP سرور تنظیم‌شده در تنظیمات و IPهای ارسال ثبت‌شده."
+  },
+  "noServerIpsConfigured": {
+    "en": "No server IP is configured in Settings -> DNS or registered yet.",
+    "fa": "هنوز IP سروری در بخش تنظیمات سیستم (DNS) یا لیست IPهای ارسال ثبت نشده است."
+  },
+  "selectServerIp": {
+    "en": "Select Server IP...",
+    "fa": "انتخاب IP سرور..."
+  },
+  "customIpOption": {
+    "en": "Enter custom IP...",
+    "fa": "ورود دستی IP دیگر..."
+  },
+  "ehloHelpHint": {
+    "en": "EHLO hostname: the subdomain this IP introduces itself with during SMTP handshake (must have A & PTR records, e.g. mta1.yourdomain.com).",
+    "fa": "هاست‌نیم EHLO: نام ساب‌دامینی که این IP هنگام اتصال SMTP خود را با آن معرفی می‌کند (باید رکورد A و PTR داشته باشد، مثلاً mta1.yourdomain.com)."
+  },
+  "dailyLimitHelpHint": {
+    "en": "Daily limit (default 500): maximum emails per day allowed from this IP for safe IP warmup.",
+    "fa": "سقف روزانه (پیش‌فرض ۵۰۰): حداکثر تعداد ایمیلی که این IP در طول ۲۴ ساعت مجاز به ارسال است تا گرم‌کردن IP ایمن بماند."
+  },
+  "simulateBounceTitle": {
+    "en": "Simulate Inbound DSN Bounce / FBL (Port 25 Parser)",
+    "fa": "شبیه‌ساز تحلیل گزارش برگشتی و اسپم (DSN / FBL)"
+  },
+  "simulateBounceDesc": {
+    "en": "Test how smtpilot parses raw SMTP bounce messages and automatically adds hard-bounced or spam-complained recipients to the Suppression List and triggers active webhooks.",
+    "fa": "این بخش برای تست موتور تحلیل خطای ایمیل‌هاست؛ با زدن دکمه زیر، متن نمونه تحلیل شده و گیرنده نامعتبر به‌طور خودکار به لیست توقف اضافه می‌شود و وب‌هوک‌ها فراخوانی می‌شوند."
+  },
+  "ingestBounceBtn": {
+    "en": "Ingest Bounce & Auto-Suppress",
+    "fa": "تحلیل گزارش و مسدودسازی خودکار"
+  },
+  "suppressionListTitle": {
+    "en": "Suppression List",
+    "fa": "لیست توقف (گیرندگان مسدودشده)"
+  },
+  "addSuppressionEmailPlaceholder": {
+    "en": "user@example.com",
+    "fa": "ایمیل گیرنده (مثلاً user@example.com)"
+  },
+  "addSuppressionDetailPlaceholder": {
+    "en": "Optional note (e.g. Manual block)",
+    "fa": "توضیح اختیاری (مثلاً مسدودسازی دستی)"
+  },
+  "addSuppressionBtn": {
+    "en": "Block Email",
+    "fa": "افزودن به لیست"
+  },
+  "removeBtn": {
+    "en": "Remove",
+    "fa": "حذف"
+  },
+  "noSuppressionsYet": {
+    "en": "No suppressed email addresses yet.",
+    "fa": "هنوز هیچ ایمیلی در لیست توقف ثبت نشده است."
+  },
+  "reasonManual": {
+    "en": "Manual Block",
+    "fa": "مسدودسازی دستی"
+  },
+  "reasonHardBounce": {
+    "en": "Hard Bounce",
+    "fa": "برگشت قطعی (Hard Bounce)"
+  },
+  "reasonSpamComplaint": {
+    "en": "Spam Complaint",
+    "fa": "گزارش اسپم"
+  },
+  "reasonUnsubscribe": {
+    "en": "Unsubscribe",
+    "fa": "لغو اشتراک"
+  },
+  "webhooksTitle": {
+    "en": "Webhooks",
+    "fa": "وب‌هوک‌های اطلاع‌رسانی"
+  },
+  "webhooksDesc": {
+    "en": "Receive signed HTTP POST notifications (X-SMTPilot-Signature) whenever a bounce or spam complaint is ingested.",
+    "fa": "هنگام ثبت Bounce یا گزارش اسپم، یک درخواست HTTP POST امضاشده (با هدر X-SMTPilot-Signature) به آدرس‌های زیر ارسال می‌شود."
+  },
+  "webhookUrlPlaceholder": {
+    "en": "https://your-app.com/webhooks/smtpilot",
+    "fa": "https://your-app.com/webhooks/smtpilot"
+  },
+  "addWebhookBtn": {
+    "en": "Add",
+    "fa": "افزودن"
+  },
+  "noWebhooksYet": {
+    "en": "No webhook endpoints registered yet.",
+    "fa": "هنوز هیچ آدرس وب‌هوکی ثبت نشده است."
+  },
+  "webhookActiveBadge": {
+    "en": "Active",
+    "fa": "فعال"
+  },
+  "recentInboundEventsTitle": {
+    "en": "Recent Inbound Bounce / FBL Events",
+    "fa": "آخرین رویدادهای برگشتی و اسپم دریافتی"
+  },
+  "noInboundEventsYet": {
+    "en": "No inbound bounce or FBL events recorded yet.",
+    "fa": "هنوز هیچ رویداد برگشتی یا اسپمی ثبت نشده است."
+  },
+  "attachmentsLabel": {
+    "en": "Attachments",
+    "fa": "فایل‌های پیوست"
+  },
+  "addAttachmentBtn": {
+    "en": "Attach Files",
+    "fa": "انتخاب فایل پیوست"
+  },
+  "attachmentsLimitHint": {
+    "en": "Max 10 files: <=15 MB sent inline in RAM, >15 MB up to 50 MB offloaded to S3 as download links.",
+    "fa": "حداکثر ۱۰ فایل: تا ۱۵ مگابایت مستقیم از حافظه (RAM)، و بالای ۱۵ تا ۵۰ مگابایت به‌صورت لینک دانلود S3 ارسال می‌شود."
+  },
+  "attachmentTooLargeErr": {
+    "en": "Total attachment size exceeds the 50 MB limit (or 10 files max).",
+    "fa": "حجم کل فایل‌های پیوست از سقف ۵۰ مگابایت (یا ۱۰ فایل) بیشتر است."
+  },
+  "bimiOptionalToggle": {
+    "en": "Optional: Brand Logo in Inbox (BIMI)",
+    "fa": "اختیاری: نمایش لوگوی برند در اینباکس (BIMI)"
+  },
+  "bimiLogoUrlPlaceholder": {
+    "en": "SVG Logo URL (e.g. https://yourdomain.com/logo.svg)",
+    "fa": "لینک لوگوی SVG (مثلاً https://yourdomain.com/logo.svg)"
+  },
+  "bimiVmcUrlPlaceholder": {
+    "en": "Optional VMC Certificate URL (https://yourdomain.com/vmc.pem)",
+    "fa": "لینک گواهی VMC اختیاری (https://yourdomain.com/vmc.pem)"
+  },
+  "bimiHelpHint": {
+    "en": "Generates a default._bimi TXT record. Gmail requires a VMC/CMC certificate; Yahoo/Fastmail accept SVG Tiny P/S.",
+    "fa": "رکورد TXT مربوط به default._bimi را می‌سازد. نمایش در Gmail نیازمند گواهی VMC/CMC است؛ Yahoo و Fastmail فقط SVG می‌پذیرند."
+  },
+  "uploadBimiSvgBtn": {
+    "en": "Upload SVG to S3",
+    "fa": "آپلود SVG در S3"
+  },
+  "bimiUploadedOk": {
+    "en": "BIMI SVG logo uploaded to S3.",
+    "fa": "لوگوی SVG با موفقیت در S3 آپلود شد."
+  },
+  "bimiSvgOnlyErr": {
+    "en": "Please select a valid .svg file (max 512 KB).",
+    "fa": "لطفاً یک فایل معتبر .svg (حداکثر ۵۱۲ کیلوبایت) انتخاب کنید."
+  },
+  "serverSettingsNav": {
+    "en": "Server Settings",
+    "fa": "تنظیمات سرور"
+  },
+  "serverSetupWizardTitle": {
+    "en": "SMTPilot Server Setup Wizard",
+    "fa": "ویزارد راه‌اندازی اولیه سرور SMTPilot"
+  },
+  "serverSetupWizardSubtitle": {
+    "en": "Complete each step in order to secure your domain, SSL, and outbound mail server.",
+    "fa": "برای امن‌سازی دامنه، گواهی SSL و فعال‌سازی میل‌سرور، مراحل زیر را به ترتیب تکمیل کنید."
+  },
+  "wizardStepAdmin": {
+    "en": "1. Create Super Admin",
+    "fa": "۱. ساخت سوپر ادمین"
+  },
+  "wizardStepDomain": {
+    "en": "2. Domain & Server IP",
+    "fa": "۲. دامنه و IP سرور"
+  },
+  "wizardStepDns": {
+    "en": "3. DNS Records",
+    "fa": "۳. تنظیم DNS"
+  },
+  "wizardStepSsl": {
+    "en": "4. SSL (Certbot)",
+    "fa": "۴. گواهی SSL"
+  },
+  "wizardStepMail": {
+    "en": "5. Mail & Activate",
+    "fa": "۵. تایید ایمیل و فعال‌سازی"
+  },
+  "createSuperAdminBtn": {
+    "en": "Create Super Admin & Continue to Login",
+    "fa": "ساخت سوپر ادمین و ورود به پنل"
+  },
+  "wizardConfirmPassword": {
+    "en": "Confirm Password",
+    "fa": "تکرار رمز عبور"
+  },
+  "wizardDomainPlaceholder": {
+    "en": "Main Domain (e.g. smart-space.xyz)",
+    "fa": "دامنه اصلی (مثلاً smart-space.xyz)"
+  },
+  "wizardMailHostnamePlaceholder": {
+    "en": "Mail Hostname (default: mail.<domain>)",
+    "fa": "هاست‌نیم ایمیل (پیش‌فرض: mail.<domain>)"
+  },
+  "wizardIpv4Placeholder": {
+    "en": "Server IPv4",
+    "fa": "آدرس IPv4 سرور"
+  },
+  "wizardIpv6Placeholder": {
+    "en": "Server IPv6 (optional)",
+    "fa": "آدرس IPv6 سرور (اختیاری)"
+  },
+  "saveDomainAndContinue": {
+    "en": "Save Domain & Generate DNS",
+    "fa": "ثبت دامنه و ساخت رکوردهای DNS"
+  },
+  "wizardDnsInstructions": {
+    "en": "Add all generated records in Cloudflare / your DNS provider (DNS only / gray cloud), then click Check DNS.",
+    "fa": "تمام رکوردهای زیر را در Cloudflare یا پنل DNS خود (در حالت DNS only / ابر خاکستری) وارد کنید و سپس دکمه بررسی DNS را بزنید."
+  },
+  "checkDnsNow": {
+    "en": "Check DNS Records",
+    "fa": "بررسی رکوردهای DNS"
+  },
+  "issueSslAndRestartBtn": {
+    "en": "Issue Certbot SSL & Activate Domain",
+    "fa": "دریافت SSL با Certbot و فعال‌سازی دامنه"
+  },
+  "wizardSslRedirectNotice": {
+    "en": "SSL issued! Click below to reopen the panel via your HTTPS domain and sign in again.",
+    "fa": "گواهی SSL با موفقیت صادر شد! برای ورود مجدد از طریق دامنه امن HTTPS روی دکمه زیر کلیک کنید."
+  },
+  "reopenOnDomainBtn": {
+    "en": "Open Domain & Login",
+    "fa": "باز کردن دامنه و ورود مجدد"
+  },
+  "checkMailReadinessBtn": {
+    "en": "Run Port 25 & Reputation Check",
+    "fa": "تست پورت ۲۵ و اعتبار IP"
+  },
+  "activateServerBtn": {
+    "en": "Activate Server & Open Dashboard",
+    "fa": "فعال‌سازی سرور و باز کردن پنل"
+  },
+  "port25OpenLabel": {
+    "en": "Outbound Port 25",
+    "fa": "پورت ۲۵ خروجی"
+  },
+  "port25Open": {
+    "en": "Open",
+    "fa": "باز است"
+  },
+  "port25Blocked": {
+    "en": "Blocked / Unreachable",
+    "fa": "بسته / غیرقابل دسترس"
+  },
+  "forceActivateLabel": {
+    "en": "Activate anyway (even if port 25 probe failed locally)",
+    "fa": "فعال‌سازی با وجود خطای تست پورت ۲۵"
+  },
+  "serverStatusLabel": {
+    "en": "Server Status",
+    "fa": "وضعیت سرور"
+  },
+  "serverStatusActive": {
+    "en": "Active (All users can sign in)",
+    "fa": "فعال (همه کاربران مجاز به ورود هستند)"
+  },
+  "serverStatusInactive": {
+    "en": "Inactive (Super Admin only)",
+    "fa": "غیرفعال (فقط سوپر ادمین می‌تواند وارد شود)"
+  },
+  "sslExpiresAtLabel": {
+    "en": "SSL Expires At",
+    "fa": "تاریخ انقضای گواهی SSL"
+  },
+  "renewSslBtn": {
+    "en": "Request / Renew SSL Certificate",
+    "fa": "درخواست / تمدید گواهی SSL"
+  },
+  "authServerInactiveNotice": {
+    "en": "Server is currently in maintenance/inactive mode. Only Super Admin accounts can sign in.",
+    "fa": "سرور در حال حاضر غیرفعال است و فقط حساب سوپر ادمین امکان ورود دارد."
+  },
+  "authServerInitNotice": {
+    "en": "Server initialization is in progress. Please sign in with your Super Admin account to continue setup.",
+    "fa": "سرور در وضعیت راه‌اندازی (Init) است. لطفاً با حساب سوپر ادمین وارد شوید تا مراحل نصب تکمیل شود."
+  },
+  "refresh": {
+    "en": "Refresh",
+    "fa": "بروزرسانی"
+  },
+  "login": {
+    "en": "Sign In",
+    "fa": "ورود"
+  },
+  "logout": {
+    "en": "Logout",
+    "fa": "خروج"
+  },
+  "serverUnavailableTitle": {
+    "en": "Server Not Ready Yet",
+    "fa": "سرور هنوز آماده نیست"
+  },
+  "serverUnavailableDesc": {
+    "en": "Unable to reach the backend server or verify Super Admin initialization status. Please check that the service is running and try again.",
+    "fa": "امکان برقراری ارتباط با سرور یا بررسی وضعیت وجود سوپر ادمین وجود ندارد. لطفاً از اجرای سرویس مطمئن شوید و دوباره تلاش کنید."
+  },
+  "retryBtn": {
+    "en": "Retry Connection",
+    "fa": "تلاش مجدد"
+  },
+  "wizardStepStorage": {
+    "en": "Storage",
+    "fa": "فضای ذخیره‌سازی"
+  },
+  "wizardStepVerifyEmail": {
+    "en": "Verify Email",
+    "fa": "تایید ایمیل"
+  },
+  "storageDiskLabel": {
+    "en": "Storage Disk",
+    "fa": "محل ذخیره‌سازی فایل‌ها"
+  },
+  "storageLocalOption": {
+    "en": "Local Server Disk",
+    "fa": "دیسک لوکال سرور"
+  },
+  "storageS3Option": {
+    "en": "S3 / MinIO Object Storage",
+    "fa": "فضای ابری S3 / MinIO"
+  },
+  "saveAndTestStorageBtn": {
+    "en": "Save & Test Storage",
+    "fa": "ذخیره و تست اتصال فضای ذخیره‌سازی"
+  },
+  "s3EndpointLabel": {
+    "en": "S3 Endpoint URL",
+    "fa": "آدرس Endpoint سرویس S3"
+  },
+  "s3BucketLabel": {
+    "en": "Bucket Name",
+    "fa": "نام Bucket"
+  },
+  "s3RegionLabel": {
+    "en": "Region",
+    "fa": "ناحیه (Region)"
+  },
+  "s3AccessKeyLabel": {
+    "en": "Access Key ID",
+    "fa": "کلید دسترسی (Access Key)"
+  },
+  "s3SecretKeyLabel": {
+    "en": "Secret Access Key",
+    "fa": "کلید محرمانه (Secret Key)"
+  },
+  "s3PublicUrlLabel": {
+    "en": "Public Base URL (Optional)",
+    "fa": "آدرس عمومی فایل‌ها (اختیاری)"
+  },
+  "s3ForcePathStyleLabel": {
+    "en": "Use Path-Style URLs (recommended for MinIO)",
+    "fa": "استفاده از Path-Style (مناسب MinIO)"
+  },
+  "sendOtpCodeBtn": {
+    "en": "Send 10-Min Verification Code",
+    "fa": "ارسال کد تایید ۱۰ دقیقه‌ای"
+  },
+  "verifyEmailCodeBtn": {
+    "en": "Verify Email & Activate",
+    "fa": "تایید ایمیل و فعال‌سازی"
+  },
+  "verifyAccountEmailBtn": {
+    "en": "Verify Email",
+    "fa": "تایید ایمیل"
+  },
+  "otpCodeLabel": {
+    "en": "Verification Code (OTP)",
+    "fa": "کد تایید (OTP)"
+  },
+  "otpCodePlaceholder": {
+    "en": "6-digit code",
+    "fa": "کد ۶ رقمی"
+  },
+  "otpCooldownNotice": {
+    "en": "Each verification code is valid for 10 minutes. You must wait 10 minutes before requesting a new code.",
+    "fa": "هر کد تایید ۱۰ دقیقه اعتبار دارد. تا پایان اعتبار ۱۰ دقیقه‌ای کد فعلی امکان درخواست کد جدید وجود ندارد."
+  },
+  "otpSentNotice": {
+    "en": "Verification code sent to {{email}} (valid for 10 minutes).",
+    "fa": "کد تایید به ایمیل {{email}} ارسال شد (اعتبار ۱۰ دقیقه)."
+  },
+  "resetPasswordTitle": {
+    "en": "Reset Password",
+    "fa": "بازیابی رمز عبور"
+  },
+  "resetPasswordSubtitle": {
+    "en": "Enter the 6-digit recovery code sent to your verified email along with your new password.",
+    "fa": "کد بازیابی ۶ رقمی ارسال‌شده به ایمیل تاییدشده و رمز عبور جدید خود را وارد کنید."
+  },
+  "resetPasswordSubmit": {
+    "en": "Reset Password",
+    "fa": "ثبت رمز عبور جدید"
+  },
+  "resetPasswordSuccess": {
+    "en": "Password reset successfully. You can now sign in with your new password.",
+    "fa": "رمز عبور با موفقیت بازیابی شد. اکنون می‌توانید با رمز عبور جدید وارد شوید."
+  },
+  "openResetPageBtn": {
+    "en": "Enter Recovery Code & New Password",
+    "fa": "ورود کد بازیابی و ثبت رمز جدید"
+  },
+  "verifyEmailFirstNotice": {
+    "en": "Please verify your email address first before changing or recovering your password.",
+    "fa": "ابتدا باید ایمیل حساب خود را تایید کنید؛ بدون تایید ایمیل امکان تغییر یا بازیابی رمز عبور وجود ندارد."
+  },
+  "requestPasswordCodeBtn": {
+    "en": "Send Password Change Code",
+    "fa": "ارسال کد تغییر رمز عبور"
+  },
+  "confirmPasswordLabel": {
+    "en": "Confirm Password",
+    "fa": "تکرار رمز عبور"
   }
 }

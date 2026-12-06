@@ -17,7 +17,7 @@ use super::PgStore;
 const DOMAIN_COLUMNS: &str = "id, user_id, domain, status, admin_permit, \
     dkim_selector, dkim_public_key, dkim_private_key, \
     mx_verified, spf_verified, dkim_verified, dmarc_verified, dns_status, last_dns_checked_at, \
-    meta, created_at, updated_at, deleted_at";
+    bimi_media_id, meta, created_at, updated_at, deleted_at";
 
 const DNS_RECORD_COLUMNS: &str = "id, domain_id, type, name, value, ttl, priority, purpose, \
     verification_status, verified_at, last_checked_at, is_proxied, provider_record_id, \
@@ -41,6 +41,8 @@ fn row_to_domain(row: &sqlx::postgres::PgRow) -> Result<ManagedDomain, AppError>
         dmarc_verified: row.get("dmarc_verified"),
         dns_status: domain_dns_status_from_db(&dns_status_raw)?,
         last_dns_checked_at: row.get("last_dns_checked_at"),
+        bimi_media_id: row.get("bimi_media_id"),
+        media_link: smtpilot_domain::build_media_link(row.get("bimi_media_id"), None),
         meta: row.get("meta"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
@@ -144,7 +146,7 @@ impl ManagedDomainRepository for PgStore {
                 $1, $2, $3, $4, $5, \
                 $6, $7, $8, \
                 $9, $10, $11, $12, $13, $14, \
-                $15, $16, $17, $18 \
+                $15, $16, $17, $18, $19 \
              ) \
              ON CONFLICT (id) DO UPDATE SET \
                 domain = EXCLUDED.domain, \
@@ -159,6 +161,7 @@ impl ManagedDomainRepository for PgStore {
                 dmarc_verified = EXCLUDED.dmarc_verified, \
                 dns_status = EXCLUDED.dns_status, \
                 last_dns_checked_at = EXCLUDED.last_dns_checked_at, \
+                bimi_media_id = EXCLUDED.bimi_media_id, \
                 meta = EXCLUDED.meta, \
                 updated_at = EXCLUDED.updated_at, \
                 deleted_at = EXCLUDED.deleted_at \
@@ -181,6 +184,7 @@ impl ManagedDomainRepository for PgStore {
             .bind(domain.dmarc_verified)
             .bind(domain_dns_status_to_db(domain.dns_status))
             .bind(domain.last_dns_checked_at)
+            .bind(domain.bimi_media_id)
             .bind(&domain.meta)
             .bind(domain.created_at)
             .bind(domain.updated_at)

@@ -18,7 +18,7 @@ pub async fn list_inbound_events(
     Query(raw): Query<HashMap<String, String>>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
     let q = ParsedListQuery::from_raw(&raw);
-    let items = state.inbound.list(q.tenant_id, q.trash).await?;
+    let items = state.inbound.list(q.trash).await?;
     Ok(paginated_envelope_with_select(
         "inboundEvents",
         items,

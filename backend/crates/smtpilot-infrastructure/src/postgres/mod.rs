@@ -5,31 +5,29 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, Postgres};
 
 use smtpilot_domain::{
-    ApiKeyRepository, AppError, EmailMessageRepository, InboundEventRepository, IpPoolRepository,
-    SendingDomainRepository, SendingIpRepository, SuppressionRepository, TenantRepository,
+    AppError, InboundEventRepository, IpPoolRepository, SendingIpRepository, SuppressionRepository,
 };
 
 use crate::demo_seed::build_demo_dataset;
 
 mod ags_bootstrap;
-mod api_keys;
 mod codec;
+mod codes;
 pub mod config;
 mod domains;
-mod email_messages;
 mod endpoint_registry;
 mod error;
 mod inbound_events;
 mod ip_pools;
 mod mail_accounts;
 mod mail_logs;
+mod media;
 pub mod query_builder;
 mod roles;
-mod sending_domains;
 mod sending_ips;
+mod servers;
 mod settings;
 mod suppressions;
-mod tenants;
 mod users;
 mod webhook_endpoints;
 
@@ -138,7 +136,7 @@ impl PgStore {
     }
 
     pub async fn seed_demo_data_if_empty(&self) -> Result<bool, AppError> {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenants")
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ip_pools")
             .fetch_one(&self.pool)
             .await
             .map_err(error::map_db_error)?;
@@ -147,23 +145,11 @@ impl PgStore {
         }
 
         let dataset = build_demo_dataset()?;
-        for tenant in dataset.tenants {
-            TenantRepository::save(self, tenant).await?;
-        }
         for pool in dataset.ip_pools {
             IpPoolRepository::save(self, pool).await?;
         }
         for ip in dataset.sending_ips {
             SendingIpRepository::save(self, ip).await?;
-        }
-        for domain in dataset.sending_domains {
-            SendingDomainRepository::save(self, domain).await?;
-        }
-        for key in dataset.api_keys {
-            ApiKeyRepository::save(self, key).await?;
-        }
-        for msg in dataset.email_messages {
-            EmailMessageRepository::save(self, msg).await?;
         }
         for sup in dataset.suppressions {
             SuppressionRepository::save(self, sup).await?;

@@ -18,3 +18,15 @@
   - پیاده‌سازی حالت‌های `DryRun`، `Relay` و `DirectMx` در `smtpilot-infrastructure/src/transport.rs` با پشتیبانی از `SmtpTlsMode` (`None`, `Opportunistic`, `StartTls`, `Tls`)، احراز هویت `Credentials`، خواندن تنظیمات زنده از `SettingRepository`، استعلام MX از `DnsInspector` و ثبت خطاهای SMTP در `mail_logs` به‌صورت `failed` همراه با پیام پاسخ سرور.
   - افزودن سرویس `stalwart` (`stalwartlabs/mail-server:latest`) به `docker-compose.yml` و باز کردن پورت‌های `465, 993, 995` در `scripts/install.sh`.
   - افزودن ۵ تست واحد (از جمله تست اتصال واقعی TCP SMTP با `tokio::net::TcpListener`) در `transport.rs`.
+
+---
+
+## 📅 2026-12-05 — اتصال بررسی لیست توقف (`Suppression`) به `MailSendService`
+- **درخواست:** جلوگیری از ارسال ایمیل به گیرندگانی که در لیست توقف (`suppressions`) ثبت شده‌اند پیش از ساخت MIME و ارسال.
+- **تغییرات:**
+  - افزودن متد `is_suppressed_any(&self, email)` به `SuppressionRepository` در `smtpilot-domain` و پیاده‌سازی در `PgStore` و `InMemoryStore`.
+  - تزریق `Arc<dyn SuppressionRepository>` به `MailSendService` و بازگرداندن خطای `422` روی `toEmail` در صورت وجود گیرنده در لیست توقف.
+  - افزودن تست یکپارچه در `test_mailbox_http_send_and_logs`.
+- **اتصال انتخاب خودکار IP بر اساس Stream (`transactional` / `marketing`) به `MailSendService`:**
+  - افزودن فیلد اختیاری `streamType` به `SendMailboxEmailDto` و تزریق `IpPoolRepository` و `SendingIpRepository` به `MailSendService` برای انتخاب IP سالم استخر متناظر (با fallback به تنظیمات سرور در صورت نبود IP ثبت‌شده).
+  - افزودن فرم ساخت استخر IP و ثبت IP ارسال در `AdminDashboard.tsx` و انتخابگر Stream در `MailSendPanel.tsx`.

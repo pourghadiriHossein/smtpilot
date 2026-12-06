@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Filter, Info, Mail, Send, ShieldCheck } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Filter, Info, Mail, Paperclip, Send, ShieldCheck, X } from "lucide-react";
 import { createTranslator, type Lang } from "../i18n";
 import { api } from "../services/api";
 import type { MailAccount, MailLog, PaginationMeta } from "../types/api";
@@ -34,10 +34,15 @@ export function MailSendPanel({
 
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
   const [mailAccountId, setMailAccountId] = useState("");
+  const [streamType, setStreamType] = useState<"" | "transactional" | "marketing">("");
   const [toEmail, setToEmail] = useState("");
   const [subject, setSubject] = useState("");
   const [htmlBody, setHtmlBody] = useState("<p>Hello from SMTPilot</p>");
   const [textBody, setTextBody] = useState("");
+  const [attachments, setAttachments] = useState<
+    { filename: string; contentType: string; contentBase64: string; sizeBytes: number }[]
+  >([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
   const [lastRaw, setLastRaw] = useState<string | null>(null);
 
@@ -121,13 +126,24 @@ export function MailSendPanel({
         toEmail: toEmail.trim(),
         subject: subject.trim(),
         htmlBody: htmlBody.trim() || undefined,
-        textBody: textBody.trim() || undefined
+        textBody: textBody.trim() || undefined,
+        streamType: streamType || undefined,
+        attachments:
+          attachments.length > 0
+            ? attachments.map(({ filename, contentType, contentBase64 }) => ({
+                filename,
+                contentType,
+                contentBase64
+              }))
+            : undefined
       };
       const res =
         scope === "user"
           ? await api.sendMyMail(payload)
           : await api.sendMail(payload);
       setLastRaw(res.rawRfc822);
+      setAttachments([]);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setPage(1);
       onNotice(
         "ok",
@@ -170,7 +186,7 @@ export function MailSendPanel({
           onSubmit={handleSend}
           className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4"
         >
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                 {tr("fromMailbox")}
@@ -202,6 +218,23 @@ export function MailSendPanel({
                 className={`${inputCls} w-full font-mono`}
                 dir="ltr"
               />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {tr("sendStreamLabel")}
+              </label>
+              <select
+                value={streamType}
+                onChange={(e) =>
+                  setStreamType(e.target.value as "" | "transactional" | "marketing")
+                }
+                className={`${inputCls} w-full`}
+              >
+                <option value="">{tr("streamDefault")}</option>
+                <option value="transactional">{tr("streamTransactional")}</option>
+                <option value="marketing">{tr("streamMarketing")}</option>
+              </select>
             </div>
           </div>
 
@@ -242,6 +275,85 @@ export function MailSendPanel({
                 className={`${inputCls} w-full font-mono text-xs`}
                 dir="ltr"
               />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                <Paperclip className="w-3.5 h-3.5 text-emerald-500" />
+                {tr("attachmentsLabel")} ({tr("optional")})
+              </label>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tr("attachmentsLimitHint")}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={async (e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  if (files.length === 0) return;
+                  const maxBytes = 50 * 1024 * 1024;
+                  let runningBytes = attachments.reduce((acc, a) => acc + a.sizeBytes, 0);
+                  if (attachments.length + files.length > 10) {
+                    onNotice("err", tr("attachmentTooLargeErr"));
+                    return;
+                  }
+                  const nextItems: typeof attachments = [];
+                  for (const file of files) {
+                    runningBytes += file.size;
+                    if (runningBytes > maxBytes) {
+                      onNotice("err", tr("attachmentTooLargeErr"));
+                      return;
+                    }
+                    const buffer = await file.arrayBuffer();
+                    const bytes = new Uint8Array(buffer);
+                    let binary = "";
+                    const chunkSize = 0x8000;
+                    for (let i = 0; i < bytes.length; i += chunkSize) {
+                      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+                    }
+                    nextItems.push({
+                      filename: file.name,
+                      contentType: file.type || "application/octet-stream",
+                      contentBase64: btoa(binary),
+                      sizeBytes: file.size
+                    });
+                  }
+                  setAttachments((prev) => [...prev, ...nextItems]);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
+              >
+                <Paperclip className="w-3.5 h-3.5" />
+                {tr("addAttachmentBtn")}
+              </button>
+              {attachments.map((att, idx) => (
+                <span
+                  key={`${att.filename}-${idx}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs font-mono"
+                  dir="ltr"
+                >
+                  {att.filename} ({Math.max(1, Math.round(att.sizeBytes / 1024))} KB)
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachments((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
+                    }
+                    className="text-rose-500 hover:text-rose-400 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </span>
+              ))}
             </div>
           </div>
 

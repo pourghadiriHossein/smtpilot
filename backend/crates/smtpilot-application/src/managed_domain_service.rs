@@ -1,21 +1,25 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::Utc;
 use serde::Serialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    apply_required, validate_not_null_when_specified, AppError, CertbotInstallResult,
-    CertbotIssueInput, CertbotIssueResult, CertbotManager, CertbotStatus, DkimSigner, DnsInspector,
-    DnsRecordType, DnsRecordVerificationStatus, DomainDnsRecord, DomainDnsStatus, ManagedDomain,
-    ManagedDomainRepository, ManagedDomainStatus, PanelDomainDnsReport, PatchField, Setting,
-    SettingCategory, SettingRepository, TrashFilter,
+    apply_required, build_media_link, validate_not_null_when_specified, AppError,
+    CertbotInstallResult, CertbotIssueInput, CertbotIssueResult, CertbotManager, CertbotStatus,
+    DkimSigner, DnsInspector, DnsRecordType, DnsRecordVerificationStatus, DomainDnsRecord,
+    DomainDnsStatus, ManagedDomain, ManagedDomainRepository, ManagedDomainStatus, Media,
+    MediaRepository, ObjectStorage, ObjectUploadInput, PanelDomainDnsReport, PatchField, SendingIp,
+    SendingIpRepository, ServerRepository, Setting, SettingCategory, SettingRepository, TrashFilter,
 };
 
 use crate::dtos::{
     CreateMyDomainDto, IssueSslDto, PanelDomainActionDto, UpdateManagedDomainDto,
+    UploadBimiLogoDto,
 };
 
 #[derive(Debug, Default, Clone)]
@@ -49,28 +53,54 @@ pub struct VerifyDomainDnsResult {
     pub total_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaUploadResult {
+    pub media: Media,
+    pub url: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum ResolvedMedia {
+    Bytes { media: Media, bytes: Vec<u8> },
+    Redirect { url: String },
+}
+
 pub struct ManagedDomainService {
     managed_domains: Arc<dyn ManagedDomainRepository>,
     settings: Arc<dyn SettingRepository>,
+    sending_ips: Arc<dyn SendingIpRepository>,
     dns: Arc<dyn DnsInspector>,
     dkim: Arc<dyn DkimSigner>,
     certbot: Arc<dyn CertbotManager>,
+    object_storage: Arc<dyn ObjectStorage>,
+    servers: Arc<dyn ServerRepository>,
+    media_repo: Arc<dyn MediaRepository>,
 }
 
 impl ManagedDomainService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         managed_domains: Arc<dyn ManagedDomainRepository>,
         settings: Arc<dyn SettingRepository>,
+        sending_ips: Arc<dyn SendingIpRepository>,
         dns: Arc<dyn DnsInspector>,
         dkim: Arc<dyn DkimSigner>,
         certbot: Arc<dyn CertbotManager>,
+        object_storage: Arc<dyn ObjectStorage>,
+        servers: Arc<dyn ServerRepository>,
+        media_repo: Arc<dyn MediaRepository>,
     ) -> Self {
         Self {
             managed_domains,
             settings,
+            sending_ips,
             dns,
             dkim,
             certbot,
+            object_storage,
+            servers,
+            media_repo,
         }
     }
 
@@ -85,7 +115,7 @@ impl ManagedDomainService {
         let ds_needle = normalize_filter(&filter.dns_status);
 
         let items = self.managed_domains.list_domains(user_id, trash).await?;
-        Ok(items
+        let filtered: Vec<ManagedDomain> = items
             .into_iter()
             .filter(|dom| {
                 if let Some(ref q) = d_needle {
@@ -105,7 +135,25 @@ impl ManagedDomainService {
                 }
                 true
             })
-            .collect())
+            .collect();
+        Ok(self.attach_media_links(filtered).await)
+    }
+
+    async fn attach_media_link(&self, mut domain: ManagedDomain) -> ManagedDomain {
+        let panel_domain = self.get_panel_domain().await.ok().flatten();
+        domain.media_link = build_media_link(domain.bimi_media_id, panel_domain.as_deref());
+        domain
+    }
+
+    async fn attach_media_links(&self, domains: Vec<ManagedDomain>) -> Vec<ManagedDomain> {
+        let panel_domain = self.get_panel_domain().await.ok().flatten();
+        domains
+            .into_iter()
+            .map(|mut d| {
+                d.media_link = build_media_link(d.bimi_media_id, panel_domain.as_deref());
+                d
+            })
+            .collect()
     }
 
     pub async fn list_dns_records(
@@ -177,9 +225,48 @@ impl ManagedDomainService {
             ));
         }
 
+        let bimi_logo_url = dto
+            .bimi_logo_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(ref logo) = bimi_logo_url {
+            let lower = logo.to_lowercase();
+            if !lower.starts_with("https://") || !lower.ends_with(".svg") {
+                return Err(AppError::validation_single(
+                    "bimiLogoUrl",
+                    "BIMI logo URL must use https:// and point to an .svg file.",
+                ));
+            }
+        }
+        let bimi_vmc_url = dto
+            .bimi_vmc_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(ref vmc) = bimi_vmc_url {
+            if !vmc.to_lowercase().starts_with("https://") {
+                return Err(AppError::validation_single(
+                    "bimiVmcUrl",
+                    "BIMI VMC URL must use https://.",
+                ));
+            }
+        }
+
         let now = Utc::now();
         let selector = "smtpilot1";
         let dkim_pair = self.dkim.generate_key_pair()?;
+
+        let mut meta_obj = serde_json::Map::new();
+        meta_obj.insert("role".to_string(), json!("user_domain"));
+        if let Some(ref logo) = bimi_logo_url {
+            meta_obj.insert("bimiLogoUrl".to_string(), json!(logo));
+        }
+        if let Some(ref vmc) = bimi_vmc_url {
+            meta_obj.insert("bimiVmcUrl".to_string(), json!(vmc));
+        }
 
         let new_domain = ManagedDomain {
             id: Uuid::new_v4(),
@@ -196,35 +283,173 @@ impl ManagedDomainService {
             dmarc_verified: false,
             dns_status: DomainDnsStatus::Pending,
             last_dns_checked_at: None,
-            meta: json!({
-                "role": "user_domain",
-            }),
+            bimi_media_id: dto.bimi_media_id,
+            media_link: None,
+            meta: serde_json::Value::Object(meta_obj),
             created_at: now,
             updated_at: now,
             deleted_at: None,
         };
 
         let saved_domain = self.managed_domains.save_domain(new_domain).await?;
+        let panel_domain = self.get_panel_domain().await?;
         let mail_host = self.resolve_mail_hostname(&normalized_domain).await?;
         let server_ipv4 = self.resolve_server_ipv4(None).await?;
         let server_ipv6 = self.resolve_server_ipv6().await?;
+        let active_ips = self
+            .sending_ips
+            .list(None, TrashFilter::ActiveOnly)
+            .await?;
 
-        let records = build_mail_dns_records(
+        let mut records = build_mail_dns_records(
             saved_domain.id,
             &normalized_domain,
+            panel_domain.as_deref(),
             &mail_host,
             server_ipv4.as_deref(),
             server_ipv6.as_deref(),
+            &active_ips,
+            true,
             selector,
             &dkim_pair.public_key_dns_txt,
             now,
         );
+        if let Some(logo) = bimi_logo_url.as_deref() {
+            records.push(build_bimi_dns_record(
+                saved_domain.id,
+                &normalized_domain,
+                logo,
+                bimi_vmc_url.as_deref(),
+                now,
+            ));
+        }
         let saved_records = self
             .managed_domains
             .replace_dns_records(saved_domain.id, records)
             .await?;
+        let saved_domain = self.attach_media_link(saved_domain).await;
 
         Ok((saved_domain, saved_records))
+    }
+
+    pub async fn upload_bimi_logo(
+        &self,
+        owner_user_id: Uuid,
+        dto: &UploadBimiLogoDto,
+    ) -> Result<MediaUploadResult, AppError> {
+        let filename = dto.filename.trim();
+        if !filename.to_lowercase().ends_with(".svg") {
+            return Err(AppError::validation_single(
+                "filename",
+                "BIMI logo must be an .svg file.",
+            ));
+        }
+
+        let bytes = BASE64.decode(dto.content_base64.trim()).map_err(|_| {
+            AppError::validation_single("contentBase64", "Invalid base64 SVG payload.")
+        })?;
+        if bytes.is_empty() || bytes.len() > 512 * 1024 {
+            return Err(AppError::validation_single(
+                "contentBase64",
+                "BIMI SVG logo must be between 1 byte and 512 KB.",
+            ));
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
+            AppError::validation_single("contentBase64", "BIMI logo must be valid UTF-8 SVG.")
+        })?;
+        if !text.to_lowercase().contains("<svg") {
+            return Err(AppError::validation_single(
+                "contentBase64",
+                "Uploaded file does not appear to be a valid SVG.",
+            ));
+        }
+
+        let server = self.servers.get_active().await?;
+        let use_s3 = server
+            .as_ref()
+            .is_some_and(|s| s.storage_disk == "s3")
+            || self.object_storage.is_configured().await;
+        let disk = if use_s3 && self.object_storage.is_configured().await {
+            "s3".to_string()
+        } else {
+            "local".to_string()
+        };
+
+        let media_id = Uuid::new_v4();
+        let key = format!("bimi/{}/{}.svg", owner_user_id, media_id);
+        let checksum: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
+        let size = bytes.len() as i64;
+
+        let url = if disk == "s3" {
+            let uploaded = self
+                .object_storage
+                .upload_object(
+                    ObjectUploadInput {
+                        key: key.clone(),
+                        content_type: "image/svg+xml".to_string(),
+                        data: bytes,
+                    },
+                    true,
+                    3600,
+                )
+                .await?;
+            uploaded.url
+        } else {
+            self.object_storage.write_local(&key, &bytes).await?;
+            let panel_domain = self.get_panel_domain().await?;
+            match panel_domain {
+                Some(pd) => format!("https://{pd}/api/v1/media/{media_id}"),
+                None => format!("/api/v1/media/{media_id}"),
+            }
+        };
+
+        let now = Utc::now();
+        let media = self
+            .media_repo
+            .save(Media {
+                id: media_id,
+                disk,
+                object_key: key,
+                original_name: filename.to_string(),
+                extension: Some("svg".to_string()),
+                mime_type: "image/svg+xml".to_string(),
+                size,
+                checksum,
+                meta: json!({ "purpose": "bimi_logo", "userId": owner_user_id, "url": url }),
+                created_at: now,
+                updated_at: now,
+                deleted_at: None,
+            })
+            .await?;
+
+        Ok(MediaUploadResult { media, url })
+    }
+
+    pub async fn resolve_media(&self, id: Uuid) -> Result<ResolvedMedia, AppError> {
+        let media = self
+            .media_repo
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Media".to_string()))?;
+        if media.disk == "local" {
+            let bytes = self.object_storage.read_local(&media.object_key).await?;
+            return Ok(ResolvedMedia::Bytes { media, bytes });
+        }
+        if let Some(url) = media
+            .meta
+            .get("url")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(ResolvedMedia::Redirect {
+                url: url.to_string(),
+            });
+        }
+        Err(AppError::NotFound("Media".to_string()))
     }
 
     pub async fn verify_domain_dns(
@@ -333,6 +558,7 @@ impl ManagedDomainService {
             .replace_dns_records(domain.id, records)
             .await?;
         let saved_domain = self.managed_domains.save_domain(domain).await?;
+        let saved_domain = self.attach_media_link(saved_domain).await;
 
         Ok(VerifyDomainDnsResult {
             domain: saved_domain,
@@ -343,6 +569,11 @@ impl ManagedDomainService {
     }
 
     pub async fn get_panel_domain(&self) -> Result<Option<String>, AppError> {
+        if let Some(server) = self.servers.get_active().await? {
+            if let Some(d) = server.domain.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                return Ok(Some(d.to_lowercase()));
+            }
+        }
         Ok(self
             .settings
             .find_active_by_key("dns.panel_domain")
@@ -380,11 +611,12 @@ impl ManagedDomainService {
         }
 
         if !changed {
-            return Ok(domain);
+            return Ok(self.attach_media_link(domain).await);
         }
 
         domain.updated_at = Utc::now();
-        self.managed_domains.save_domain(domain).await
+        let saved = self.managed_domains.save_domain(domain).await?;
+        Ok(self.attach_media_link(saved).await)
     }
 
     pub async fn verify_panel_domain(
@@ -576,6 +808,8 @@ impl ManagedDomainService {
                 dmarc_verified: false,
                 dns_status: DomainDnsStatus::Pending,
                 last_dns_checked_at: None,
+                bimi_media_id: None,
+                media_link: None,
                 meta: json!({
                     "role": "platform_domain",
                 }),
@@ -628,12 +862,20 @@ impl ManagedDomainService {
             ),
         ];
 
+        let active_ips = self
+            .sending_ips
+            .list(None, TrashFilter::ActiveOnly)
+            .await?;
+
         records.extend(build_mail_dns_records(
             managed_domain.id,
             &normalized_domain,
+            Some(normalized_domain.as_str()),
             mail_hostname,
             Some(&ip_value),
             server_ipv6.as_deref(),
+            &active_ips,
+            false,
             effective_selector,
             &dkim_pub,
             now,
@@ -659,19 +901,6 @@ impl ManagedDomainService {
         &self,
         dto: &IssueSslDto,
     ) -> Result<CertbotIssueResult, AppError> {
-        let mode = self
-            .settings
-            .find_active_by_key("ssl.mode")
-            .await?
-            .and_then(|s| s.value)
-            .unwrap_or_else(|| "external".to_string());
-        if !mode.eq_ignore_ascii_case("internal") {
-            return Err(AppError::validation_single(
-                "sslMode",
-                "SSL mode is set to 'external'. Switch ssl.mode to 'internal' before issuing a local certificate.",
-            ));
-        }
-
         if !dto.agree_tos {
             return Err(AppError::validation_single(
                 "agreeTos",
@@ -746,14 +975,20 @@ impl ManagedDomainService {
     }
 
     pub async fn check_host_allowed(&self, host_header: Option<&str>) -> Result<(), AppError> {
-        let enforce = self
+        let server_enforce = self
+            .servers
+            .get_active()
+            .await?
+            .map(|s| s.enforce_domain_only)
+            .unwrap_or(false);
+        let setting_enforce = self
             .settings
             .find_active_by_key("dns.enforce_domain_only")
             .await?
             .and_then(|s| s.value)
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
 
-        if !enforce {
+        if !server_enforce && !setting_enforce {
             return Ok(());
         }
 
@@ -786,7 +1021,120 @@ impl ManagedDomainService {
             .ok_or_else(|| AppError::validation_single("domain", "Panel domain is required."))
     }
 
+    pub async fn find_domain_by_name(&self, domain: &str) -> Result<Option<ManagedDomain>, AppError> {
+        self.managed_domains
+            .find_active_domain_by_name(&domain.trim().to_lowercase())
+            .await
+    }
+
+    pub async fn provision_platform_domain_for_server(
+        &self,
+        owner_user_id: Uuid,
+        domain: &str,
+        mail_hostname: &str,
+        ipv4: &str,
+        ipv6: Option<&str>,
+    ) -> Result<(ManagedDomain, Vec<DomainDnsRecord>), AppError> {
+        let normalized_domain = domain.trim().trim_end_matches('.').to_lowercase();
+        let selector = "smtpilot1";
+        let now = Utc::now();
+        let dkim_pair = self.dkim.generate_key_pair()?;
+
+        let managed_domain = if let Some(existing) = self
+            .managed_domains
+            .find_active_domain_by_name(&normalized_domain)
+            .await?
+        {
+            existing
+        } else {
+            let new_domain = ManagedDomain {
+                id: Uuid::new_v4(),
+                user_id: owner_user_id,
+                domain: normalized_domain.clone(),
+                status: ManagedDomainStatus::Active,
+                admin_permit: true,
+                dkim_selector: Some(selector.to_string()),
+                dkim_public_key: Some(dkim_pair.public_key_dns_txt.clone()),
+                dkim_private_key: Some(dkim_pair.private_key_pem),
+                mx_verified: false,
+                spf_verified: false,
+                dkim_verified: false,
+                dmarc_verified: false,
+                dns_status: DomainDnsStatus::Pending,
+                last_dns_checked_at: None,
+                bimi_media_id: None,
+                media_link: None,
+                meta: json!({ "role": "platform_domain" }),
+                created_at: now,
+                updated_at: now,
+                deleted_at: None,
+            };
+            self.managed_domains.save_domain(new_domain).await?
+        };
+
+        let dkim_pub = managed_domain
+            .dkim_public_key
+            .clone()
+            .unwrap_or(dkim_pair.public_key_dns_txt);
+        let effective_selector = managed_domain.dkim_selector.as_deref().unwrap_or(selector);
+
+        let mut records = vec![
+            make_dns_record(
+                managed_domain.id,
+                DnsRecordType::A,
+                normalized_domain.clone(),
+                ipv4.to_string(),
+                3600,
+                None,
+                "panel_root_a",
+                now,
+            ),
+            make_dns_record(
+                managed_domain.id,
+                DnsRecordType::A,
+                mail_hostname.to_string(),
+                ipv4.to_string(),
+                3600,
+                None,
+                "mail_host_a",
+                now,
+            ),
+        ];
+
+        let active_ips = self.sending_ips.list(None, TrashFilter::ActiveOnly).await?;
+        records.extend(build_mail_dns_records(
+            managed_domain.id,
+            &normalized_domain,
+            Some(normalized_domain.as_str()),
+            mail_hostname,
+            Some(ipv4),
+            ipv6,
+            &active_ips,
+            false,
+            effective_selector,
+            &dkim_pub,
+            now,
+        ));
+
+        let saved = self
+            .managed_domains
+            .replace_dns_records(managed_domain.id, records)
+            .await?;
+
+        Ok((managed_domain, saved))
+    }
+
     async fn resolve_mail_hostname(&self, fallback_domain: &str) -> Result<String, AppError> {
+        if let Some(server) = self.servers.get_active().await? {
+            if let Some(mh) = server
+                .mail_hostname
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Ok(mh.to_lowercase());
+            }
+        }
         if let Some(val) = self
             .settings
             .find_active_by_key("dns.mail_hostname")
@@ -810,6 +1158,11 @@ impl ManagedDomainService {
         if let Some(raw) = override_ip.map(str::trim).filter(|s| !s.is_empty()) {
             return Ok(Some(raw.to_string()));
         }
+        if let Some(server) = self.servers.get_active().await? {
+            if let Some(v4) = server.ipv4.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                return Ok(Some(v4.to_string()));
+            }
+        }
         if let Some(v4) = self
             .settings
             .find_active_by_key("dns.server_ipv4")
@@ -830,6 +1183,11 @@ impl ManagedDomainService {
     }
 
     async fn resolve_server_ipv6(&self) -> Result<Option<String>, AppError> {
+        if let Some(server) = self.servers.get_active().await? {
+            if let Some(v6) = server.ipv6.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                return Ok(Some(v6.to_string()));
+            }
+        }
         Ok(self
             .settings
             .find_active_by_key("dns.server_ipv6")
@@ -909,33 +1267,92 @@ fn filter_dns_records(
 fn build_mail_dns_records(
     domain_id: Uuid,
     normalized_domain: &str,
+    panel_domain: Option<&str>,
     mail_hostname: &str,
     server_ipv4: Option<&str>,
     server_ipv6: Option<&str>,
+    sending_ips: &[SendingIp],
+    include_mail_host_records: bool,
     selector: &str,
     dkim_public_key: &str,
     now: chrono::DateTime<Utc>,
 ) -> Vec<DomainDnsRecord> {
-    let mut spf_parts = vec![
-        "v=spf1".to_string(),
-        "mx".to_string(),
-        format!("a:{}", mail_hostname),
-    ];
+    let mut ip_tokens = Vec::new();
+    let mut seen_ipv4 = std::collections::HashSet::new();
     if let Some(ip4) = server_ipv4 {
-        spf_parts.push(format!("ip4:{}", ip4));
+        let trimmed = ip4.trim();
+        if !trimmed.is_empty() && seen_ipv4.insert(trimmed.to_string()) {
+            ip_tokens.push(format!("ip4:{}", trimmed));
+        }
+    }
+    for sip in sending_ips {
+        if !matches!(
+            sip.status,
+            smtpilot_domain::IpStatus::Active | smtpilot_domain::IpStatus::WarmingUp
+        ) {
+            continue;
+        }
+        let trimmed = sip.ip_address.trim();
+        if !trimmed.is_empty() && seen_ipv4.insert(trimmed.to_string()) {
+            ip_tokens.push(format!("ip4:{}", trimmed));
+        }
     }
     if let Some(ip6) = server_ipv6 {
-        spf_parts.push(format!("ip6:{}", ip6));
+        let trimmed = ip6.trim();
+        if !trimmed.is_empty() {
+            ip_tokens.push(format!("ip6:{}", trimmed));
+        }
     }
-    spf_parts.push("~all".to_string());
-    let spf_val = spf_parts.join(" ");
+
+    let normalized_panel = panel_domain
+        .map(|p| p.trim().trim_end_matches('.').to_lowercase())
+        .filter(|p| !p.is_empty());
+
+    let mut spf_include_record: Option<DomainDnsRecord> = None;
+    let spf_val = if let Some(ref pd) = normalized_panel {
+        let spf_include_host = format!("_spf.{}", pd);
+        if normalized_domain == pd.as_str() {
+            let mut include_parts = vec!["v=spf1".to_string()];
+            if ip_tokens.is_empty() {
+                include_parts.push(format!("a:{}", mail_hostname));
+            } else {
+                include_parts.extend(ip_tokens);
+            }
+            include_parts.push("~all".to_string());
+            spf_include_record = Some(make_dns_record(
+                domain_id,
+                DnsRecordType::Txt,
+                spf_include_host.clone(),
+                include_parts.join(" "),
+                3600,
+                None,
+                "spf_include",
+                now,
+            ));
+            format!(
+                "v=spf1 mx a:{} include:{} ~all",
+                mail_hostname, spf_include_host
+            )
+        } else {
+            format!("v=spf1 mx include:{} ~all", spf_include_host)
+        }
+    } else {
+        let mut spf_parts = vec![
+            "v=spf1".to_string(),
+            "mx".to_string(),
+            format!("a:{}", mail_hostname),
+        ];
+        spf_parts.extend(ip_tokens);
+        spf_parts.push("~all".to_string());
+        spf_parts.join(" ")
+    };
 
     let dmarc_val = format!(
         "v=DMARC1; p=quarantine; rua=mailto:dmarc@{}; ruf=mailto:dmarc@{}; fo=1",
         normalized_domain, normalized_domain
     );
 
-    vec![
+    let mut records = vec![
         make_dns_record(
             domain_id,
             DnsRecordType::Mx,
@@ -976,6 +1393,11 @@ fn build_mail_dns_records(
             "dmarc",
             now,
         ),
+    ];
+    if let Some(include_rec) = spf_include_record {
+        records.push(include_rec);
+    }
+    records.extend([
         make_dns_record(
             domain_id,
             DnsRecordType::Cname,
@@ -996,10 +1418,101 @@ fn build_mail_dns_records(
             "autodiscover",
             now,
         ),
-    ]
+    ]);
+
+    let domain_suffix = format!(".{}", normalized_domain);
+    let mut seen_a = std::collections::HashSet::new();
+
+    if include_mail_host_records
+        && (mail_hostname == normalized_domain || mail_hostname.ends_with(&domain_suffix))
+    {
+        if let Some(ip4) = server_ipv4 {
+            let trimmed = ip4.trim();
+            if !trimmed.is_empty() && seen_a.insert((mail_hostname.to_string(), trimmed.to_string())) {
+                records.push(make_dns_record(
+                    domain_id,
+                    DnsRecordType::A,
+                    mail_hostname.to_string(),
+                    trimmed.to_string(),
+                    3600,
+                    None,
+                    "mail_host_a",
+                    now,
+                ));
+            }
+        }
+        if let Some(ip6) = server_ipv6 {
+            let trimmed = ip6.trim();
+            if !trimmed.is_empty() {
+                records.push(make_dns_record(
+                    domain_id,
+                    DnsRecordType::Aaaa,
+                    mail_hostname.to_string(),
+                    trimmed.to_string(),
+                    3600,
+                    None,
+                    "mail_host_aaaa",
+                    now,
+                ));
+            }
+        }
+    } else if !include_mail_host_records {
+        if let Some(ip4) = server_ipv4 {
+            seen_a.insert((mail_hostname.to_string(), ip4.trim().to_string()));
+        }
+    }
+
+    for sip in sending_ips {
+        if !matches!(
+            sip.status,
+            smtpilot_domain::IpStatus::Active | smtpilot_domain::IpStatus::WarmingUp
+        ) {
+            continue;
+        }
+        let ehlo = sip.ehlo_hostname.trim().to_lowercase();
+        let ip4 = sip.ip_address.trim();
+        if !ehlo.is_empty()
+            && !ip4.is_empty()
+            && (ehlo == normalized_domain || ehlo.ends_with(&domain_suffix))
+            && seen_a.insert((ehlo.clone(), ip4.to_string()))
+        {
+            records.push(make_dns_record(
+                domain_id,
+                DnsRecordType::A,
+                ehlo,
+                ip4.to_string(),
+                3600,
+                None,
+                "mta_host",
+                now,
+            ));
+        }
+    }
+
+    records
 }
 
 #[allow(clippy::too_many_arguments)]
+fn build_bimi_dns_record(
+    domain_id: Uuid,
+    normalized_domain: &str,
+    logo_url: &str,
+    vmc_url: Option<&str>,
+    now: chrono::DateTime<Utc>,
+) -> DomainDnsRecord {
+    let a_part = vmc_url.unwrap_or("");
+    make_dns_record(
+        domain_id,
+        DnsRecordType::Txt,
+        format!("default._bimi.{}", normalized_domain),
+        format!("v=BIMI1; l={}; a={};", logo_url, a_part),
+        3600,
+        None,
+        "bimi",
+        now,
+    )
+}
+
 fn make_dns_record(
     domain_id: Uuid,
     record_type: DnsRecordType,
@@ -1115,7 +1628,7 @@ pub fn dns_record_matches(record: &DomainDnsRecord, observed: &[String]) -> bool
                             obs_norm.chars().filter(|c| !c.is_whitespace()).collect();
                         !exp_compact.is_empty() && obs_compact.contains(&exp_compact)
                     }
-                    "spf" => {
+                    "spf" | "spf_include" => {
                         if !obs_norm.contains("v=spf1") {
                             return false;
                         }
@@ -1125,6 +1638,7 @@ pub fn dns_record_matches(record: &DomainDnsRecord, observed: &[String]) -> bool
                             .all(|tok| obs_norm.contains(tok))
                     }
                     "dmarc" => obs_norm.contains("v=dmarc1") && obs_norm.contains("p="),
+                    "bimi" => obs_norm.contains("v=bimi1") && obs_norm.contains("l=https://"),
                     _ => obs_norm == exp_norm,
                 }
             })
@@ -1207,6 +1721,127 @@ mod tests {
         assert!(dns_record_matches(
             &dmarc,
             &["\"v=DMARC1; p=reject; rua=mailto:dmarc@example.com\"".to_string()]
+        ));
+    }
+
+    #[test]
+    fn build_mail_dns_records_includes_mail_host_and_multi_ip_mta_a_records() {
+        let now = Utc::now();
+        let ips = vec![SendingIp {
+            id: Uuid::new_v4(),
+            ip_pool_id: Uuid::new_v4(),
+            ip_address: "193.151.153.192".to_string(),
+            ehlo_hostname: "mta2.smart-space.xyz".to_string(),
+            ptr_record: None,
+            fcrdns_valid: false,
+            warmup_stage: 1,
+            daily_limit: 500,
+            sent_today: 0,
+            status: smtpilot_domain::IpStatus::Active,
+            blacklist_hits: vec![],
+            reputation_score: 100,
+            last_checked_at: None,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        }];
+
+        let records = build_mail_dns_records(
+            Uuid::new_v4(),
+            "smart-space.xyz",
+            Some("smart-space.xyz"),
+            "mail.smart-space.xyz",
+            Some("193.151.153.191"),
+            Some("2a05:1a30:1:3::4fb"),
+            &ips,
+            true,
+            "smtpilot1",
+            "v=DKIM1; k=rsa; p=ABC",
+            now,
+        );
+
+        let spf = records
+            .iter()
+            .find(|r| r.purpose.as_deref() == Some("spf"))
+            .and_then(|r| r.value.as_deref())
+            .unwrap();
+        assert!(spf.contains("include:_spf.smart-space.xyz"));
+
+        let spf_include = records
+            .iter()
+            .find(|r| r.purpose.as_deref() == Some("spf_include"))
+            .unwrap();
+        assert_eq!(spf_include.name, "_spf.smart-space.xyz");
+        let spf_include_val = spf_include.value.as_deref().unwrap();
+        assert!(spf_include_val.contains("ip4:193.151.153.191"));
+        assert!(spf_include_val.contains("ip4:193.151.153.192"));
+        assert!(spf_include_val.contains("ip6:2a05:1a30:1:3::4fb"));
+
+        assert!(records.iter().any(|r| {
+            r.record_type == DnsRecordType::A
+                && r.name == "mail.smart-space.xyz"
+                && r.value.as_deref() == Some("193.151.153.191")
+        }));
+        assert!(records.iter().any(|r| {
+            r.record_type == DnsRecordType::Aaaa
+                && r.name == "mail.smart-space.xyz"
+                && r.value.as_deref() == Some("2a05:1a30:1:3::4fb")
+        }));
+        assert!(records.iter().any(|r| {
+            r.record_type == DnsRecordType::A
+                && r.name == "mta2.smart-space.xyz"
+                && r.value.as_deref() == Some("193.151.153.192")
+                && r.purpose.as_deref() == Some("mta_host")
+        }));
+    }
+
+    #[test]
+    fn build_mail_dns_records_uses_spf_include_for_user_domains() {
+        let now = Utc::now();
+        let records = build_mail_dns_records(
+            Uuid::new_v4(),
+            "shop.ir",
+            Some("smart-space.xyz"),
+            "mail.smart-space.xyz",
+            Some("193.151.153.191"),
+            None,
+            &[],
+            true,
+            "smtpilot1",
+            "v=DKIM1; k=rsa; p=ABC",
+            now,
+        );
+
+        let spf = records
+            .iter()
+            .find(|r| r.purpose.as_deref() == Some("spf"))
+            .and_then(|r| r.value.as_deref())
+            .unwrap();
+        assert_eq!(spf, "v=spf1 mx include:_spf.smart-space.xyz ~all");
+        assert!(records
+            .iter()
+            .all(|r| r.purpose.as_deref() != Some("spf_include")));
+    }
+
+    #[test]
+    fn build_bimi_dns_record_and_matcher_work() {
+        let now = Utc::now();
+        let rec = build_bimi_dns_record(
+            Uuid::new_v4(),
+            "smart-space.xyz",
+            "https://smart-space.xyz/logo.svg",
+            Some("https://smart-space.xyz/vmc.pem"),
+            now,
+        );
+        assert_eq!(rec.name, "default._bimi.smart-space.xyz");
+        assert_eq!(rec.purpose.as_deref(), Some("bimi"));
+        assert_eq!(
+            rec.value.as_deref(),
+            Some("v=BIMI1; l=https://smart-space.xyz/logo.svg; a=https://smart-space.xyz/vmc.pem;")
+        );
+        assert!(dns_record_matches(
+            &rec,
+            &["\"v=BIMI1; l=https://smart-space.xyz/logo.svg; a=;\"".to_string()]
         ));
     }
 }

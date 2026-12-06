@@ -20,7 +20,7 @@ pub async fn list_suppressions(
     Query(raw): Query<HashMap<String, String>>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
     let q = ParsedListQuery::from_raw(&raw);
-    let items = state.suppressions.list(q.tenant_id, q.trash).await?;
+    let items = state.suppressions.list(q.trash).await?;
     Ok(paginated_envelope_with_select(
         "suppressions",
         items,

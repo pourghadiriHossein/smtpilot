@@ -5,7 +5,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use smtpilot_application::{ChangeOwnPasswordDto, UpdateProfileDto};
+use smtpilot_application::{
+    ChangeOwnPasswordDto, ResetPasswordDto, UpdateProfileDto, VerifyEmailCodeDto,
+};
 use smtpilot_domain::{AppError, AuthenticatedSubject, PlatformService};
 
 use crate::registry::{EndpointRegistry, PlatformHttpMethod, RegistryEndpoint};
@@ -41,10 +43,58 @@ pub async fn forgot_password(
     State(state): State<AppState>,
     Json(dto): Json<ForgotPasswordDto>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
-    let normalized_email = state.auth.forgot_password(&dto.email)?;
+    let result = state.auth.forgot_password(&dto.email).await?;
     Ok(ok_response(
-        "Password reset instructions processed.",
-        json!({ "email": normalized_email }),
+        "Password reset code sent to your verified email.",
+        json!(result),
+    ))
+}
+
+pub async fn reset_password(
+    State(state): State<AppState>,
+    Json(dto): Json<ResetPasswordDto>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    state.auth.reset_password(dto).await?;
+    Ok(ok_response("Password reset successfully.", json!({})))
+}
+
+pub async fn send_verify_email(
+    State(state): State<AppState>,
+    Extension(subject): Extension<AuthenticatedSubject>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let user_id = Uuid::parse_str(&subject.subject_id)
+        .map_err(|_| HttpError(AppError::Unauthorized("Invalid user session.".to_string())))?;
+    let result = state.auth.send_verify_email(user_id).await?;
+    Ok(ok_response(
+        "Verification code sent to your email.",
+        json!(result),
+    ))
+}
+
+pub async fn verify_email(
+    State(state): State<AppState>,
+    Extension(subject): Extension<AuthenticatedSubject>,
+    Json(dto): Json<VerifyEmailCodeDto>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let user_id = Uuid::parse_str(&subject.subject_id)
+        .map_err(|_| HttpError(AppError::Unauthorized("Invalid user session.".to_string())))?;
+    let profile = state.auth.verify_email(user_id, &dto.code).await?;
+    Ok(ok_response(
+        "Email verified successfully.",
+        json!({ "user": profile }),
+    ))
+}
+
+pub async fn request_password_change_code(
+    State(state): State<AppState>,
+    Extension(subject): Extension<AuthenticatedSubject>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let user_id = Uuid::parse_str(&subject.subject_id)
+        .map_err(|_| HttpError(AppError::Unauthorized("Invalid user session.".to_string())))?;
+    let result = state.auth.request_password_change_code(user_id).await?;
+    Ok(ok_response(
+        "Password change verification code sent to your email.",
+        json!(result),
     ))
 }
 
@@ -105,6 +155,43 @@ pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
                 false,
             ),
             forgot_password,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Post,
+                Ags,
+                "/api/v1/auth/reset-password",
+                &[],
+                false,
+                false,
+            ),
+            reset_password,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Post,
+                Ags,
+                "/api/v1/auth/send-verify-email",
+                &[],
+                true,
+                false,
+            ),
+            send_verify_email,
+        )
+        .register(
+            RegistryEndpoint::new(Post, Ags, "/api/v1/auth/verify-email", &[], true, false),
+            verify_email,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Post,
+                Ags,
+                "/api/v1/auth/request-password-change-code",
+                &[],
+                true,
+                false,
+            ),
+            request_password_change_code,
         )
         .register(
             RegistryEndpoint::new(Get, Ags, "/api/v1/auth/me", &[], true, false),

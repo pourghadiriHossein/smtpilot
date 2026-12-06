@@ -20,7 +20,7 @@ pub async fn list_webhooks(
     Query(raw): Query<HashMap<String, String>>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
     let q = ParsedListQuery::from_raw(&raw);
-    let items = state.webhooks.list(q.tenant_id, q.trash).await?;
+    let items = state.webhooks.list(q.trash).await?;
     Ok(paginated_envelope_with_select(
         "webhookEndpoints",
         items,

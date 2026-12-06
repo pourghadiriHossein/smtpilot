@@ -2,29 +2,30 @@ import type {
   AgsPermission,
   AgsRole,
   AgsUser,
-  ApiKey,
   ApiResponse,
   AuthResponse,
   AuthUser,
   CertbotStatus,
   DashboardStats,
   DomainDnsRecord,
-  EmailMessage,
   InboundEvent,
   IpPool,
   IpReputationReport,
   MailAccount,
   MailLog,
+  MailReadinessReport,
   ManagedDomain,
-  MimePreview,
+  MediaRecord,
+  OtpSendResult,
   PaginationMeta,
   PanelDomainDnsReport,
-  SendingDomain,
   SendingIp,
+  ServerPublicStatus,
+  ServerRecord,
+  ServerStatus,
   Setting,
   SettingCategory,
   Suppression,
-  Tenant,
   WebhookEndpoint
 } from "../types/api";
 
@@ -141,9 +142,36 @@ export const api = {
     }),
 
   forgotPassword: (email: string) =>
-    request<{ email: string }>("/auth/forgot-password", {
+    request<OtpSendResult>("/auth/forgot-password", {
       method: "POST",
       body: JSON.stringify({ email })
+    }),
+
+  resetPassword: (payload: {
+    email: string;
+    code: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) =>
+    request<Record<string, never>>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  sendVerifyEmail: () =>
+    request<OtpSendResult>("/auth/send-verify-email", {
+      method: "POST"
+    }),
+
+  verifyEmail: (code: string) =>
+    request<{ user: AuthUser }>("/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ code })
+    }),
+
+  requestPasswordChangeCode: () =>
+    request<OtpSendResult>("/auth/request-password-change-code", {
+      method: "POST"
     }),
 
   me: () => request<{ user: AuthUser }>("/auth/me"),
@@ -159,7 +187,11 @@ export const api = {
       body: JSON.stringify(payload)
     }),
 
-  changeMyPassword: (payload: { currentPassword: string; newPassword: string }) =>
+  changeMyPassword: (payload: {
+    code: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) =>
     request<Record<string, never>>("/auth/change-password", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -167,25 +199,16 @@ export const api = {
 
   getStats: () => request<{ stats: DashboardStats }>("/dashboard/stats"),
 
-  listTenants: () =>
-    request<{ tenants: Tenant[]; meta: PaginationMeta }>("/tenants?page[size]=50"),
-  createTenant: (payload: { name: string; slug: string; dailyQuota: number; monthlyQuota: number }) =>
-    request<{ tenant: Tenant }>("/tenants", {
-      method: "POST",
-      body: JSON.stringify(payload)
-    }),
-  deleteTenant: (id: string) => request<void>(`/tenants/${id}`, { method: "DELETE" }),
-
-  listApiKeys: () =>
-    request<{ apiKeys: ApiKey[] }>("/api-keys?page[size]=50"),
-  createApiKey: (payload: { tenantId: string; name: string }) =>
-    request<{ apiKey: ApiKey; plainTextKey: string }>("/api-keys", {
-      method: "POST",
-      body: JSON.stringify(payload)
-    }),
-  deleteApiKey: (id: string) => request<void>(`/api-keys/${id}`, { method: "DELETE" }),
-
   listIpPools: () => request<{ ipPools: IpPool[] }>("/ip-pools?page[size]=50"),
+  createIpPool: (payload: {
+    name: string;
+    streamType: "transactional" | "marketing";
+    description?: string;
+  }) =>
+    request<{ ipPool: IpPool }>("/ip-pools", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
   listSendingIps: () => request<{ sendingIps: SendingIp[] }>("/sending-ips?page[size]=50"),
   createSendingIp: (payload: {
     ipPoolId: string;
@@ -208,52 +231,9 @@ export const api = {
       body: JSON.stringify({ startIp, endIp })
     }),
 
-  listDomains: () =>
-    request<{ sendingDomains: SendingDomain[] }>("/sending-domains?page[size]=50"),
-  createDomain: (payload: { tenantId: string; ipPoolId?: string; domain: string; dkimSelector?: string }) =>
-    request<{ sendingDomain: SendingDomain }>("/sending-domains", {
-      method: "POST",
-      body: JSON.stringify(payload)
-    }),
-  verifyDomainDns: (id: string) =>
-    request<{ sendingDomain: SendingDomain }>(`/sending-domains/${id}/verify-dns`, {
-      method: "POST"
-    }),
-
-  listMessages: () =>
-    request<{ emailMessages: EmailMessage[] }>("/email-messages?page[size]=50"),
-  previewMime: (payload: {
-    tenantId: string;
-    fromName?: string;
-    fromEmail: string;
-    toEmail: string;
-    subject: string;
-    htmlBody: string;
-    unsubscribeUrl?: string;
-  }) =>
-    request<{ preview: MimePreview }>("/email-messages/preview-mime", {
-      method: "POST",
-      body: JSON.stringify(payload)
-    }),
-  sendEmail: (payload: {
-    tenantId: string;
-    fromName?: string;
-    fromEmail: string;
-    toEmail: string;
-    subject: string;
-    htmlBody: string;
-    streamType: "transactional" | "marketing";
-    unsubscribeUrl?: string;
-  }) =>
-    request<{ emailMessage: EmailMessage }>("/email-messages", {
-      method: "POST",
-      body: JSON.stringify(payload)
-    }),
-
   listSuppressions: () =>
     request<{ suppressions: Suppression[] }>("/suppressions?page[size]=50"),
   createSuppression: (payload: {
-    tenantId: string;
     email: string;
     reason: "hardBounce" | "spamComplaint" | "unsubscribe" | "manual";
     detail?: string;
@@ -267,15 +247,17 @@ export const api = {
 
   listWebhooks: () =>
     request<{ webhookEndpoints: WebhookEndpoint[] }>("/webhook-endpoints?page[size]=50"),
-  createWebhook: (payload: { tenantId: string; url: string }) =>
+  createWebhook: (payload: { url: string }) =>
     request<{ webhookEndpoint: WebhookEndpoint }>("/webhook-endpoints", {
       method: "POST",
       body: JSON.stringify(payload)
     }),
+  deleteWebhook: (id: string) =>
+    request<void>(`/webhook-endpoints/${id}`, { method: "DELETE" }),
 
   listInboundEvents: () =>
     request<{ inboundEvents: InboundEvent[] }>("/inbound-events?page[size]=50"),
-  simulateBounce: (payload: { tenantId: string; rawEmail: string }) =>
+  simulateBounce: (payload: { rawEmail: string }) =>
     request<{ inboundEvent: InboundEvent }>("/inbound-events", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -397,8 +379,18 @@ export const api = {
         filters: params?.filters
       })}`
     ),
-  createMyDomain: (payload: { domain: string }) =>
+  createMyDomain: (payload: {
+    domain: string;
+    bimiLogoUrl?: string;
+    bimiMediaId?: string;
+    bimiVmcUrl?: string;
+  }) =>
     request<{ domain: ManagedDomain; dnsRecords: DomainDnsRecord[] }>("/my-domains", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  uploadBimiLogo: (payload: { filename: string; contentBase64: string }) =>
+    request<{ media: MediaRecord; url: string }>("/my-domains/bimi-logo", {
       method: "POST",
       body: JSON.stringify(payload)
     }),
@@ -569,6 +561,8 @@ export const api = {
     htmlBody?: string;
     textBody?: string;
     unsubscribeUrl?: string;
+    streamType?: "transactional" | "marketing";
+    attachments?: { filename: string; contentType?: string; contentBase64: string }[];
   }) =>
     request<{ mailLog: MailLog; rawRfc822: string }>("/mail/send", {
       method: "POST",
@@ -593,6 +587,8 @@ export const api = {
     htmlBody?: string;
     textBody?: string;
     unsubscribeUrl?: string;
+    streamType?: "transactional" | "marketing";
+    attachments?: { filename: string; contentType?: string; contentBase64: string }[];
   }) =>
     request<{ mailLog: MailLog; rawRfc822: string }>("/my-mail/send", {
       method: "POST",
@@ -609,7 +605,95 @@ export const api = {
         perPage: params?.perPage ?? 10,
         filters: params?.filters
       })}`
-    )
+    ),
+
+  // Server Setup Wizard & Server Settings
+  getServerStatus: () => request<ServerPublicStatus>("/server/status"),
+  setupCreateAdmin: (payload: {
+    username: string;
+    email: string;
+    password: string;
+    confirmPassword: string;
+  }) =>
+    request<{ server: ServerRecord }>("/server/setup/admin", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  getServer: () => request<{ server: ServerRecord }>("/server"),
+  updateServer: (payload: {
+    status?: ServerStatus;
+    ipv6?: string | null;
+    enforceDomainOnly?: boolean;
+    sslCertbotEmail?: string | null;
+  }) =>
+    request<{ server: ServerRecord }>("/server", {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+  setupConfigureDomain: (payload: {
+    domain: string;
+    ipv4: string;
+    ipv6?: string;
+    mailHostname?: string;
+  }) =>
+    request<{
+      server: ServerRecord;
+      domain: ManagedDomain;
+      dnsRecords: DomainDnsRecord[];
+    }>("/server/setup/domain", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  setupVerifyDns: () =>
+    request<{
+      server: ServerRecord;
+      domain: ManagedDomain;
+      dnsRecords: DomainDnsRecord[];
+      verifiedCount: number;
+      totalCount: number;
+    }>("/server/setup/verify-dns", {
+      method: "POST"
+    }),
+  setupIssueSsl: (payload: { email: string }) =>
+    request<{ server: ServerRecord }>("/server/setup/issue-ssl", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  setupConfigureStorage: (payload: {
+    disk: "local" | "s3";
+    endpoint?: string;
+    bucket?: string;
+    region?: string;
+    accessKeyId?: string;
+    secretAccessKey?: string;
+    publicBaseUrl?: string;
+    forcePathStyle?: boolean;
+  }) =>
+    request<{ server: ServerRecord }>("/server/setup/storage", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  setupVerifyMail: (payload: { confirmActivate?: boolean; forceActivate?: boolean }) =>
+    request<{ server: ServerRecord; report: MailReadinessReport }>("/server/setup/verify-mail", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  setupSendVerifyEmail: () =>
+    request<OtpSendResult>("/server/setup/send-verify-email", {
+      method: "POST"
+    }),
+  setupVerifyEmail: (code: string) =>
+    request<{ server: ServerRecord }>("/server/setup/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ code })
+    }),
+  renewServerSsl: (payload: { email: string }) =>
+    request<{ server: ServerRecord }>("/server/ssl/renew", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  checkServerMailReadiness: () =>
+    request<{ report: MailReadinessReport }>("/server/mail-check")
 };
 
 export type { ApiResponse };

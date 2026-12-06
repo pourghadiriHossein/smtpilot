@@ -2,29 +2,14 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::entities::{
-    AdminBootstrapInput, AdminBootstrapResult, ApiKey, DomainDnsRecord, EmailMessage,
-    EndpointSyncItem, EndpointWithPermissions, InboundEvent, IpPool, MailAccount, MailLog,
-    ManagedDomain, PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingDomain,
-    SendingIp, Setting, SettingSeedItem, Suppression, Tenant, User, WebhookEndpoint,
+    AdminBootstrapInput, AdminBootstrapResult, DomainDnsRecord, EndpointSyncItem,
+    EndpointWithPermissions, InboundEvent, IpPool, MailAccount, MailLog, ManagedDomain, Media,
+    PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingIp, Server, Setting,
+    SettingSeedItem, Suppression, User, WebhookEndpoint, Code,
 };
-use crate::enums::SettingCategory;
+use crate::enums::{CodePurpose, SettingCategory};
 use crate::error::AppError;
 use crate::pagination::TrashFilter;
-
-#[async_trait]
-pub trait TenantRepository: Send + Sync {
-    async fn list(&self, trash: TrashFilter, search: Option<&str>) -> Result<Vec<Tenant>, AppError>;
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<Tenant>, AppError>;
-    async fn find_by_slug(&self, slug: &str) -> Result<Option<Tenant>, AppError>;
-    async fn save(&self, tenant: Tenant) -> Result<Tenant, AppError>;
-}
-
-#[async_trait]
-pub trait ApiKeyRepository: Send + Sync {
-    async fn list_by_tenant(&self, tenant_id: Option<Uuid>, trash: TrashFilter) -> Result<Vec<ApiKey>, AppError>;
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<ApiKey>, AppError>;
-    async fn save(&self, key: ApiKey) -> Result<ApiKey, AppError>;
-}
 
 #[async_trait]
 pub trait IpPoolRepository: Send + Sync {
@@ -47,58 +32,23 @@ pub trait SendingIpRepository: Send + Sync {
 }
 
 #[async_trait]
-pub trait SendingDomainRepository: Send + Sync {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<SendingDomain>, AppError>;
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<SendingDomain>, AppError>;
-    async fn find_by_domain(&self, tenant_id: Uuid, domain: &str) -> Result<Option<SendingDomain>, AppError>;
-    async fn save(&self, domain: SendingDomain) -> Result<SendingDomain, AppError>;
-}
-
-#[async_trait]
-pub trait EmailMessageRepository: Send + Sync {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<EmailMessage>, AppError>;
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<EmailMessage>, AppError>;
-    async fn save(&self, msg: EmailMessage) -> Result<EmailMessage, AppError>;
-}
-
-#[async_trait]
 pub trait SuppressionRepository: Send + Sync {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<Suppression>, AppError>;
+    async fn list(&self, trash: TrashFilter) -> Result<Vec<Suppression>, AppError>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Suppression>, AppError>;
-    async fn is_suppressed(&self, tenant_id: Uuid, email: &str) -> Result<bool, AppError>;
+    async fn is_suppressed(&self, email: &str) -> Result<bool, AppError>;
     async fn save(&self, suppression: Suppression) -> Result<Suppression, AppError>;
 }
 
 #[async_trait]
 pub trait WebhookEndpointRepository: Send + Sync {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<WebhookEndpoint>, AppError>;
+    async fn list(&self, trash: TrashFilter) -> Result<Vec<WebhookEndpoint>, AppError>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<WebhookEndpoint>, AppError>;
     async fn save(&self, endpoint: WebhookEndpoint) -> Result<WebhookEndpoint, AppError>;
 }
 
 #[async_trait]
 pub trait InboundEventRepository: Send + Sync {
-    async fn list(
-        &self,
-        tenant_id: Option<Uuid>,
-        trash: TrashFilter,
-    ) -> Result<Vec<InboundEvent>, AppError>;
+    async fn list(&self, trash: TrashFilter) -> Result<Vec<InboundEvent>, AppError>;
     async fn save(&self, event: InboundEvent) -> Result<InboundEvent, AppError>;
 }
 
@@ -236,4 +186,35 @@ pub trait MailLogRepository: Send + Sync {
     async fn find_by_id(&self, id: Uuid) -> Result<Option<MailLog>, AppError>;
     async fn count_sent_today(&self, mail_account_id: Uuid) -> Result<i64, AppError>;
     async fn save(&self, log: MailLog) -> Result<MailLog, AppError>;
+}
+
+#[async_trait]
+pub trait ServerRepository: Send + Sync {
+    async fn get_active(&self) -> Result<Option<Server>, AppError>;
+    async fn save(&self, server: Server) -> Result<Server, AppError>;
+}
+
+#[async_trait]
+pub trait MediaRepository: Send + Sync {
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<Media>, AppError>;
+    async fn save(&self, media: Media) -> Result<Media, AppError>;
+    async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError>;
+}
+
+#[async_trait]
+pub trait CodeRepository: Send + Sync {
+    async fn find_active_valid(
+        &self,
+        destination: &str,
+        purpose: CodePurpose,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<Code>, AppError>;
+    async fn find_matching_valid(
+        &self,
+        destination: &str,
+        purpose: CodePurpose,
+        value: &str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<Code>, AppError>;
+    async fn save(&self, code: Code) -> Result<Code, AppError>;
 }

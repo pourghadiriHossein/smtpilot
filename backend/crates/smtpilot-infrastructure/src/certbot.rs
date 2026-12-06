@@ -140,11 +140,34 @@ impl CertbotManager for SystemCertbotManager {
             )));
         }
 
+        let fullchain_path = format!("/etc/letsencrypt/live/{}/fullchain.pem", input.domain);
+        let expires_at = read_cert_expiry(&fullchain_path)
+            .await
+            .or_else(|| Some(chrono::Utc::now() + chrono::Duration::days(90)));
+
         Ok(CertbotIssueResult {
             domain: input.domain.clone(),
             privkey_path: format!("/etc/letsencrypt/live/{}/privkey.pem", input.domain),
-            fullchain_path: format!("/etc/letsencrypt/live/{}/fullchain.pem", input.domain),
+            fullchain_path,
+            expires_at,
             output: combined,
         })
     }
+}
+
+async fn read_cert_expiry(fullchain_path: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let out = Command::new("openssl")
+        .args(["x509", "-enddate", "-noout", "-in", fullchain_path])
+        .output()
+        .await
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let raw = stdout.trim().strip_prefix("notAfter=")?.trim();
+    chrono::DateTime::parse_from_str(raw, "%b %e %H:%M:%S %Y %Z")
+        .or_else(|_| chrono::DateTime::parse_from_str(raw, "%b %d %H:%M:%S %Y %Z"))
+        .ok()
+        .map(|dt| dt.with_timezone(&chrono::Utc))
 }

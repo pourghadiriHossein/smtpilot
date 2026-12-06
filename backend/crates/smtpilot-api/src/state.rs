@@ -2,33 +2,29 @@ use std::path::Path;
 use std::sync::Arc;
 
 use smtpilot_application::{
-    ApiKeyService, AuthService, DashboardService, EmailDispatchService, InboundBounceService,
-    IpPoolService, MailAccountService, MailSendService, ManagedDomainService,
-    RoleManagementService, SendingDomainService, SendingIpService, SettingService,
-    SuppressionService, TenantService, UserManagementService, WebhookService,
+    AuthService, DashboardService, InboundBounceService, IpPoolService, MailAccountService,
+    MailSendService, ManagedDomainService, RoleManagementService, SendingIpService, ServerService,
+    SettingService, SuppressionService, UserManagementService, WebhookService,
 };
 use smtpilot_domain::{
-    AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, ApiKeyRepository,
-    BounceParser, CertbotManager, DkimSigner, DnsInspector, EmailMessageRepository,
-    EndpointRegistryRepository, InboundEventRepository, IpPoolRepository, MailAccountRepository,
-    MailLogRepository, MailTransport, ManagedDomainRepository, MimeComposer, PasswordHasher,
-    PermissionAuthorizer, PermissionRepository, RoleRepository, SendingDomainRepository,
-    SendingIpRepository, SettingRepository, SuppressionRepository, TenantRepository,
-    TokenAuthenticator, TokenService, UserRepository, WebhookEndpointRepository,
+    AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, BounceParser, CertbotManager,
+    CodeRepository, DkimSigner, DnsInspector, EndpointRegistryRepository, InboundEventRepository,
+    IpPoolRepository, MailAccountRepository, MailLogRepository, MailTransport,
+    ManagedDomainRepository, MediaRepository, MimeComposer, ObjectStorage, PasswordHasher,
+    PermissionAuthorizer, PermissionRepository, RoleRepository, SendingIpRepository, ServerProbe,
+    ServerRepository, SettingRepository, SuppressionRepository, TokenAuthenticator, TokenService,
+    UserRepository, WebhookDispatcher, WebhookEndpointRepository,
 };
 use smtpilot_infrastructure::{
-    Argon2PasswordHasher, DryRunOrSmtpTransport, Hs256TokenService, JwtTokenAuthenticator,
-    PgConnectionConfig, PgStore, RsaDkimSigner, StalwartBounceParser, StalwartMimeComposer,
-    SubjectPermissionAuthorizer, SystemCertbotManager, SystemDnsInspector,
+    Argon2PasswordHasher, DryRunOrSmtpTransport, Hs256TokenService, HttpWebhookDispatcher,
+    JwtTokenAuthenticator, PgConnectionConfig, PgStore, RsaDkimSigner, S3ObjectStorage,
+    StalwartBounceParser, StalwartMimeComposer, SubjectPermissionAuthorizer, SystemCertbotManager,
+    SystemDnsInspector, SystemServerProbe,
 };
 
 pub struct Repositories {
-    pub tenants: Arc<dyn TenantRepository>,
-    pub api_keys: Arc<dyn ApiKeyRepository>,
     pub ip_pools: Arc<dyn IpPoolRepository>,
     pub sending_ips: Arc<dyn SendingIpRepository>,
-    pub sending_domains: Arc<dyn SendingDomainRepository>,
-    pub email_messages: Arc<dyn EmailMessageRepository>,
     pub suppressions: Arc<dyn SuppressionRepository>,
     pub webhooks: Arc<dyn WebhookEndpointRepository>,
     pub inbound: Arc<dyn InboundEventRepository>,
@@ -41,17 +37,16 @@ pub struct Repositories {
     pub managed_domains: Arc<dyn ManagedDomainRepository>,
     pub mail_accounts: Arc<dyn MailAccountRepository>,
     pub mail_logs: Arc<dyn MailLogRepository>,
+    pub servers: Arc<dyn ServerRepository>,
+    pub media: Arc<dyn MediaRepository>,
+    pub codes: Arc<dyn CodeRepository>,
 }
 
 impl Repositories {
     pub fn from_store<S>(store: Arc<S>) -> Self
     where
-        S: TenantRepository
-            + ApiKeyRepository
-            + IpPoolRepository
+        S: IpPoolRepository
             + SendingIpRepository
-            + SendingDomainRepository
-            + EmailMessageRepository
             + SuppressionRepository
             + WebhookEndpointRepository
             + InboundEventRepository
@@ -64,15 +59,14 @@ impl Repositories {
             + ManagedDomainRepository
             + MailAccountRepository
             + MailLogRepository
+            + ServerRepository
+            + MediaRepository
+            + CodeRepository
             + 'static,
     {
         Self {
-            tenants: store.clone(),
-            api_keys: store.clone(),
             ip_pools: store.clone(),
             sending_ips: store.clone(),
-            sending_domains: store.clone(),
-            email_messages: store.clone(),
             suppressions: store.clone(),
             webhooks: store.clone(),
             inbound: store.clone(),
@@ -84,7 +78,10 @@ impl Repositories {
             settings: store.clone(),
             managed_domains: store.clone(),
             mail_accounts: store.clone(),
-            mail_logs: store,
+            mail_logs: store.clone(),
+            servers: store.clone(),
+            media: store.clone(),
+            codes: store,
         }
     }
 }
@@ -100,17 +97,16 @@ pub struct Adapters {
     pub password_hasher: Arc<dyn PasswordHasher>,
     pub token_service: Arc<dyn TokenService>,
     pub certbot: Arc<dyn CertbotManager>,
+    pub webhook_dispatcher: Arc<dyn WebhookDispatcher>,
+    pub object_storage: Arc<dyn ObjectStorage>,
+    pub server_probe: Arc<dyn ServerProbe>,
 }
 
 #[derive(Clone)]
 pub struct AppState {
     pub auth: Arc<AuthService>,
-    pub tenants: Arc<TenantService>,
-    pub api_keys: Arc<ApiKeyService>,
     pub ip_pools: Arc<IpPoolService>,
     pub sending_ips: Arc<SendingIpService>,
-    pub sending_domains: Arc<SendingDomainService>,
-    pub email_dispatch: Arc<EmailDispatchService>,
     pub suppressions: Arc<SuppressionService>,
     pub webhooks: Arc<WebhookService>,
     pub inbound: Arc<InboundBounceService>,
@@ -121,6 +117,7 @@ pub struct AppState {
     pub mail_send: Arc<MailSendService>,
     pub users_mgmt: Arc<UserManagementService>,
     pub roles_mgmt: Arc<RoleManagementService>,
+    pub server: Arc<ServerService>,
     pub setting_repo: Arc<dyn SettingRepository>,
     pub endpoint_registry: Arc<dyn EndpointRegistryRepository>,
     pub ags_bootstrap: Arc<dyn AgsBootstrapRepository>,
@@ -160,7 +157,6 @@ impl AppState {
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
         if !has_username && !has_email {
-            tracing::warn!("Skipping admin bootstrap: neither ADMIN_USERNAME nor ADMIN_EMAIL is set.");
             return Ok(None);
         }
 
@@ -247,6 +243,9 @@ impl AppState {
             password_hasher: Arc::new(Argon2PasswordHasher),
             token_service,
             certbot: Arc::new(SystemCertbotManager),
+            webhook_dispatcher: Arc::new(HttpWebhookDispatcher::new()),
+            object_storage: Arc::new(S3ObjectStorage::new(repos.settings.clone())),
+            server_probe: Arc::new(SystemServerProbe::new()),
         };
 
         let state = Self::from_parts(repos, adapters);
@@ -262,6 +261,11 @@ impl AppState {
         state
             .bootstrap_settings(&crate::registry::default_registries_dir())
             .await?;
+        state
+            .server
+            .ensure_server_exists()
+            .await
+            .map_err(|e| e.to_string())?;
 
         Ok(state)
     }
@@ -272,11 +276,10 @@ impl AppState {
             adapters.password_hasher.clone(),
             adapters.token_service.clone(),
             repos.settings.clone(),
-        ));
-        let tenants = Arc::new(TenantService::new(repos.tenants.clone()));
-        let api_keys = Arc::new(ApiKeyService::new(
-            repos.api_keys.clone(),
-            repos.tenants.clone(),
+            repos.servers.clone(),
+            repos.codes.clone(),
+            adapters.composer.clone(),
+            adapters.transport.clone(),
         ));
         let ip_pools = Arc::new(IpPoolService::new(repos.ip_pools.clone()));
         let sending_ips = Arc::new(SendingIpService::new(
@@ -284,19 +287,17 @@ impl AppState {
             repos.ip_pools.clone(),
             adapters.dns.clone(),
         ));
-        let sending_domains = Arc::new(SendingDomainService::new(
-            repos.sending_domains.clone(),
-            repos.tenants.clone(),
-            adapters.dkim.clone(),
-            adapters.dns.clone(),
-        ));
         let settings = Arc::new(SettingService::new(repos.settings.clone()));
         let managed_domains = Arc::new(ManagedDomainService::new(
             repos.managed_domains.clone(),
             repos.settings.clone(),
-            adapters.dns,
+            repos.sending_ips.clone(),
+            adapters.dns.clone(),
             adapters.dkim.clone(),
-            adapters.certbot,
+            adapters.certbot.clone(),
+            adapters.object_storage.clone(),
+            repos.servers.clone(),
+            repos.media.clone(),
         ));
         let mail_accounts = Arc::new(MailAccountService::new(
             repos.mail_accounts.clone(),
@@ -309,9 +310,29 @@ impl AppState {
             repos.mail_accounts.clone(),
             repos.managed_domains.clone(),
             repos.settings.clone(),
+            repos.suppressions.clone(),
+            repos.ip_pools.clone(),
+            repos.sending_ips.clone(),
             adapters.composer.clone(),
             adapters.dkim.clone(),
             adapters.transport.clone(),
+            adapters.object_storage.clone(),
+            repos.servers.clone(),
+            repos.media,
+        ));
+        let server = Arc::new(ServerService::new(
+            repos.servers.clone(),
+            repos.users.clone(),
+            repos.roles.clone(),
+            repos.ags_bootstrap.clone(),
+            adapters.password_hasher.clone(),
+            managed_domains.clone(),
+            adapters.certbot,
+            adapters.dns,
+            adapters.server_probe,
+            repos.settings.clone(),
+            adapters.object_storage,
+            auth.clone(),
         ));
         let users_mgmt = Arc::new(UserManagementService::new(
             repos.users.clone(),
@@ -323,46 +344,28 @@ impl AppState {
             repos.roles.clone(),
             repos.permissions.clone(),
         ));
-        let email_dispatch = Arc::new(EmailDispatchService::new(
-            repos.tenants.clone(),
-            repos.sending_domains.clone(),
-            repos.sending_ips.clone(),
-            repos.suppressions.clone(),
-            repos.email_messages.clone(),
-            adapters.composer,
-            adapters.dkim,
-            adapters.transport,
-        ));
-        let suppressions = Arc::new(SuppressionService::new(
-            repos.suppressions.clone(),
-            repos.tenants.clone(),
-        ));
-        let webhooks = Arc::new(WebhookService::new(
-            repos.webhooks.clone(),
-            repos.tenants.clone(),
-        ));
+        let suppressions = Arc::new(SuppressionService::new(repos.suppressions.clone()));
+        let webhooks = Arc::new(WebhookService::new(repos.webhooks.clone()));
         let inbound = Arc::new(InboundBounceService::new(
             repos.inbound.clone(),
             repos.suppressions.clone(),
             adapters.parser,
+            repos.webhooks.clone(),
+            adapters.webhook_dispatcher,
         ));
         let dashboard = Arc::new(DashboardService::new(
-            repos.tenants,
+            repos.users,
             repos.sending_ips,
-            repos.sending_domains,
-            repos.email_messages,
+            repos.managed_domains,
+            repos.mail_logs,
             repos.suppressions,
             repos.inbound,
         ));
 
         Self {
             auth,
-            tenants,
-            api_keys,
             ip_pools,
             sending_ips,
-            sending_domains,
-            email_dispatch,
             suppressions,
             webhooks,
             inbound,
@@ -373,6 +376,7 @@ impl AppState {
             mail_send,
             users_mgmt,
             roles_mgmt,
+            server,
             setting_repo: repos.settings,
             endpoint_registry: repos.endpoint_registry,
             ags_bootstrap: repos.ags_bootstrap,

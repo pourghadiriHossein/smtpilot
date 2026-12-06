@@ -36,7 +36,7 @@ export interface PaginationMeta {
 }
 
 export interface DashboardStats {
-  totalTenants: number;
+  totalUsers: number;
   activeIps: number;
   pausedOrBlacklistedIps: number;
   verifiedDomains: number;
@@ -45,29 +45,6 @@ export interface DashboardStats {
   suppressedRecipients: number;
   inboundBouncesCount: number;
   averageIpReputation: number;
-}
-
-export interface Tenant {
-  id: string;
-  name: string;
-  slug: string;
-  status: "active" | "suspended";
-  dailyQuota: number;
-  monthlyQuota: number;
-  sentToday: number;
-  sentThisMonth: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ApiKey {
-  id: string;
-  tenantId: string;
-  name: string;
-  keyPrefix: string;
-  scopes: string[];
-  lastUsedAt: string | null;
-  createdAt: string;
 }
 
 export interface IpPool {
@@ -102,47 +79,8 @@ export interface IpReputationReport {
   checkedListsCount: number;
 }
 
-export interface SendingDomain {
-  id: string;
-  tenantId: string;
-  ipPoolId: string | null;
-  domain: string;
-  dkimSelector: string;
-  dkimPublicKey: string;
-  spfVerified: boolean;
-  dkimVerified: boolean;
-  dmarcVerified: boolean;
-  status: "pending" | "verified" | "failed";
-}
-
-export interface EmailMessage {
-  id: string;
-  tenantId: string;
-  sendingDomainId: string;
-  sendingIpId: string | null;
-  fromEmail: string;
-  toEmail: string;
-  subject: string;
-  streamType: "transactional" | "marketing";
-  status: "queued" | "delivered" | "dryRun" | "bounced" | "suppressed" | "failed";
-  messageIdHeader: string;
-  dkimSigned: boolean;
-  hasTextFallback: boolean;
-  hasUnsubscribeHeader: boolean;
-  smtpResponse: string | null;
-  createdAt: string;
-}
-
-export interface MimePreview {
-  rawRfc822: string;
-  hasTextFallback: boolean;
-  hasUnsubscribeHeader: boolean;
-  dkimSigned: boolean;
-}
-
 export interface Suppression {
   id: string;
-  tenantId: string;
   email: string;
   reason: "hardBounce" | "spamComplaint" | "unsubscribe" | "manual";
   detail: string | null;
@@ -151,7 +89,6 @@ export interface Suppression {
 
 export interface WebhookEndpoint {
   id: string;
-  tenantId: string;
   url: string;
   events: string[];
   secret: string;
@@ -160,7 +97,6 @@ export interface WebhookEndpoint {
 
 export interface InboundEvent {
   id: string;
-  tenantId: string | null;
   eventType: "hardBounce" | "softBounce" | "spamComplaint" | "inboundReply";
   senderEmail: string;
   recipientEmail: string;
@@ -171,12 +107,81 @@ export interface InboundEvent {
 
 export type SettingCategory =
   | "general"
-  | "dns"
   | "seo"
-  | "ssl"
   | "security"
   | "mail"
   | "notifications";
+
+export type ServerStatus = "withoutSuperAdmin" | "init" | "active" | "inactive";
+export type ServerSslStatus = "pending" | "active" | "expired" | "failed";
+
+export interface ServerSetupSteps {
+  adminCreated: boolean;
+  domainConfigured: boolean;
+  dnsVerified: boolean;
+  sslIssued: boolean;
+  storageConfigured: boolean;
+  mailVerified: boolean;
+  emailVerified: boolean;
+}
+
+export interface MediaRecord {
+  id: string;
+  disk: string;
+  objectKey: string;
+  originalName: string;
+  extension: string;
+  mimeType: string;
+  size: number;
+  checksum: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OtpSendResult {
+  email: string;
+  expiresAt: string;
+  cooldownSeconds: number;
+  debugCode?: string | null;
+}
+
+export interface ServerPublicStatus {
+  status: ServerStatus;
+  steps: ServerSetupSteps;
+  domain: string | null;
+  mailHostname: string | null;
+  ipv4: string | null;
+  ipv6: string | null;
+  detectedIpv4: string | null;
+  sslStatus: ServerSslStatus;
+  sslExpiresAt: string | null;
+}
+
+export interface ServerRecord {
+  id: string;
+  status: ServerStatus;
+  domain: string | null;
+  mailHostname: string | null;
+  ipv4: string | null;
+  ipv6: string | null;
+  enforceDomainOnly: boolean;
+  sslStatus: ServerSslStatus;
+  sslCertbotEmail: string | null;
+  sslPrivkeyPath: string | null;
+  sslFullchainPath: string | null;
+  sslExpiresAt: string | null;
+  storageDisk?: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MailReadinessReport {
+  port25Open: boolean;
+  ipReport: IpReputationReport | null;
+  ready: boolean;
+}
 
 export interface Setting {
   id: string;
@@ -213,6 +218,8 @@ export interface ManagedDomain {
   dmarcVerified: boolean;
   dnsStatus: "pending" | "partial" | "verified";
   lastDnsCheckedAt: string | null;
+  bimiMediaId?: string | null;
+  mediaLink?: string | null;
   meta: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
