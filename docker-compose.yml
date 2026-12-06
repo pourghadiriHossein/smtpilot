@@ -64,7 +64,11 @@ services:
     depends_on:
       - backend
     ports:
+      - "80:80"
+      - "443:443"
       - "${FRONTEND_PORT:-8088}:80"
+    volumes:
+      - smtpilot_letsencrypt:/etc/letsencrypt:ro
 
   stalwart:
     image: ghcr.io/stalwartlabs/stalwart:latest
