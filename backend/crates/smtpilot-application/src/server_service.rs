@@ -35,6 +35,15 @@ pub struct ServerSetupSteps {
     pub email_verified: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SslJobState {
+    pub status: String,
+    pub started_at: Option<chrono::DateTime<Utc>>,
+    pub finished_at: Option<chrono::DateTime<Utc>>,
+    pub log: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerPublicStatus {
@@ -48,6 +57,7 @@ pub struct ServerPublicStatus {
     pub ssl_status: ServerSslStatus,
     pub ssl_expires_at: Option<chrono::DateTime<Utc>>,
     pub storage_disk: String,
+    pub ssl_job: Option<SslJobState>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -194,6 +204,8 @@ impl ServerService {
             None
         };
 
+        let ssl_job = parse_ssl_job(&server.meta);
+
         Ok(ServerPublicStatus {
             status: server.status,
             steps,
@@ -205,6 +217,7 @@ impl ServerService {
             ssl_status: server.ssl_status,
             ssl_expires_at: server.ssl_expires_at,
             storage_disk: server.storage_disk,
+            ssl_job,
         })
     }
 
@@ -393,9 +406,132 @@ impl ServerService {
         steps.ssl_issued = true;
         server.enforce_domain_only = true;
         server.meta = set_steps(server.meta, &steps);
-        server.updated_at = Utc::now();
+        let now = Utc::now();
+        server.meta = set_ssl_job(
+            server.meta,
+            &SslJobState {
+                status: "succeeded".to_string(),
+                started_at: Some(now),
+                finished_at: Some(now),
+                log: Some(output.clone()),
+            },
+        );
+        server.updated_at = now;
         let saved = self.servers.save(server).await?;
         Ok((saved, output))
+    }
+
+    pub async fn start_ssl_job(
+        &self,
+        dto: SetupSslDto,
+    ) -> Result<(Server, SslJobState, Option<(String, String, chrono::DateTime<Utc>)>), AppError> {
+        let mut server = self.ensure_server_exists().await?;
+        let steps = parse_steps(&server.meta);
+        if !steps.dns_verified {
+            return Err(AppError::validation_single(
+                "dns",
+                "Verify all DNS records before issuing SSL.",
+            ));
+        }
+        let domain = server.domain.clone().ok_or_else(|| {
+            AppError::validation_single("domain", "Server domain is not configured.")
+        })?;
+        let email = dto.email.trim().to_lowercase();
+        if !AuthService::is_valid_email(&email) {
+            return Err(AppError::validation_single(
+                "email",
+                "A valid Certbot contact email is required.",
+            ));
+        }
+
+        if let Some(existing) = parse_ssl_job(&server.meta) {
+            if existing.status == "running"
+                && existing
+                    .started_at
+                    .is_some_and(|t| Utc::now() - t < chrono::Duration::minutes(5))
+            {
+                return Ok((server, existing, None));
+            }
+        }
+
+        let started_at = Utc::now();
+        let running_job = SslJobState {
+            status: "running".to_string(),
+            started_at: Some(started_at),
+            finished_at: None,
+            log: Some(format!(
+                "Requesting Let's Encrypt certificate for {} (HTTP-01 standalone challenge)...",
+                domain
+            )),
+        };
+        server.meta = set_ssl_job(server.meta, &running_job);
+        server.updated_at = started_at;
+        let saved = self.servers.save(server).await?;
+
+        Ok((saved, running_job, Some((domain, email, started_at))))
+    }
+
+    pub async fn execute_ssl_job(
+        &self,
+        domain: String,
+        email: String,
+        started_at: chrono::DateTime<Utc>,
+    ) {
+        let result = self
+            .certbot
+            .issue_certificate(&CertbotIssueInput {
+                domain,
+                email: email.clone(),
+                challenge_method: "standalone".to_string(),
+                webroot: None,
+            })
+            .await;
+
+        let Ok(Some(mut latest)) = self.servers.get_active().await else {
+            return;
+        };
+
+        let finished_at = Utc::now();
+        match result {
+            Ok(res) => {
+                let mut latest_steps = parse_steps(&latest.meta);
+                latest_steps.ssl_issued = true;
+                latest.meta = set_steps(latest.meta, &latest_steps);
+                latest.meta = set_ssl_job(
+                    latest.meta,
+                    &SslJobState {
+                        status: "succeeded".to_string(),
+                        started_at: Some(started_at),
+                        finished_at: Some(finished_at),
+                        log: Some(res.output.clone()),
+                    },
+                );
+                if let Some(obj) = latest.meta.as_object_mut() {
+                    obj.insert("lastSslLog".to_string(), serde_json::json!(res.output));
+                }
+                latest.ssl_status = ServerSslStatus::Active;
+                latest.ssl_certbot_email = Some(email);
+                latest.ssl_privkey_path = Some(res.privkey_path);
+                latest.ssl_fullchain_path = Some(res.fullchain_path);
+                latest.ssl_expires_at = res.expires_at;
+                latest.enforce_domain_only = true;
+                latest.updated_at = finished_at;
+                let _ = self.servers.save(latest).await;
+            }
+            Err(err) => {
+                latest.meta = set_ssl_job(
+                    latest.meta,
+                    &SslJobState {
+                        status: "failed".to_string(),
+                        started_at: Some(started_at),
+                        finished_at: Some(finished_at),
+                        log: Some(err.to_string()),
+                    },
+                );
+                latest.updated_at = finished_at;
+                let _ = self.servers.save(latest).await;
+            }
+        }
     }
 
     pub async fn renew_ssl(&self, dto: SetupSslDto) -> Result<Server, AppError> {
@@ -764,5 +900,19 @@ fn set_steps(mut meta: serde_json::Value, steps: &ServerSetupSteps) -> serde_jso
         meta
     } else {
         json!({ "steps": steps })
+    }
+}
+
+fn parse_ssl_job(meta: &serde_json::Value) -> Option<SslJobState> {
+    meta.get("sslJob")
+        .and_then(|v| serde_json::from_value::<SslJobState>(v.clone()).ok())
+}
+
+fn set_ssl_job(mut meta: serde_json::Value, job: &SslJobState) -> serde_json::Value {
+    if let Some(obj) = meta.as_object_mut() {
+        obj.insert("sslJob".to_string(), json!(job));
+        meta
+    } else {
+        json!({ "sslJob": job })
     }
 }

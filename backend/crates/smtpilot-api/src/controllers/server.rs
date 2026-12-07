@@ -95,6 +95,19 @@ pub async fn setup_issue_ssl(
     State(state): State<AppState>,
     Json(dto): Json<SetupSslDto>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    if dto.r#async {
+        let (server, job, task_args) = state.server.start_ssl_job(dto).await?;
+        if let Some((domain, email, started_at)) = task_args {
+            let server_svc = state.server.clone();
+            tokio::spawn(async move {
+                server_svc.execute_ssl_job(domain, email, started_at).await;
+            });
+        }
+        return Ok(ok_response(
+            "SSL certificate issuance started in background.",
+            json!({ "server": server, "sslJob": job }),
+        ));
+    }
     let (server, output) = state.server.setup_issue_ssl(dto).await?;
     Ok(ok_response(
         "SSL certificate issued via Certbot.",

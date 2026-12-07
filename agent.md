@@ -54,6 +54,9 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Async Background SSL Job & 2s Status/Log Polling (2026-12-07)**:
+  - Added `SetupSslDto.async` (`dtos.rs`), `SslJobState`, `ServerPublicStatus.ssl_job`, and `ServerService::setup_issue_ssl_async` (`server_service.rs`, `controllers/server.rs`) so Certbot runs in a detached `tokio::spawn` task and persists `running`/`succeeded`/`failed` state + logs in `server.meta["sslJob"]`, preventing 5s HTTP client/NAT drops (`HTTP 499` / `Failed to fetch`) from aborting Certbot.
+  - Updated `frontend/src/types/api.ts`, `frontend/src/services/api.ts`, and `ServerSetupWizard.tsx` to submit `{ email, async: true }`, poll `GET /api/v1/server/status` every 2 seconds (and auto-resume polling on reload if `sslJob.status === "running"`), and stream the live log/error into the Step 4 log console. Added `server_setup_async_ssl_job_and_status_polling` integration test.
 - **Self-Healing Certbot Locks, Nginx 180s Timeouts & In-UI SSL Log Viewer (2026-12-06)**:
   - Hardened `SystemCertbotManager` (`smtpilot-infrastructure/src/certbot.rs`) with a static `tokio::sync::Mutex<()>`, stale `.certbot.lock` cleanup, `Command::kill_on_drop(true)`, `--keep-until-expiring`, `--preferred-challenges http`, and `/var/log/letsencrypt/letsencrypt.log` tail reporting on failure.
   - Updated `ServerService::setup_issue_ssl` (`server_service.rs`) and `controllers/server.rs` to return `output` alongside `server` and persist `lastSslLog` in `server.meta`.

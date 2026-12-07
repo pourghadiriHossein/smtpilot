@@ -146,6 +146,13 @@ export interface OtpSendResult {
   debugCode?: string | null;
 }
 
+export interface SslJobState {
+  status: "running" | "succeeded" | "failed" | string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  log?: string | null;
+}
+
 export interface ServerPublicStatus {
   status: ServerStatus;
   steps: ServerSetupSteps;
@@ -156,6 +163,7 @@ export interface ServerPublicStatus {
   detectedIpv4: string | null;
   sslStatus: ServerSslStatus;
   sslExpiresAt: string | null;
+  sslJob?: SslJobState | null;
 }
 
 export interface ServerRecord {

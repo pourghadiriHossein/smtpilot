@@ -81,7 +81,12 @@ export function ServerSetupWizard({
   // Step 4: SSL
   const [sslEmail, setSslEmail] = useState("");
   const [sslJustIssued, setSslJustIssued] = useState(false);
-  const [sslLog, setSslLog] = useState<string | null>(null);
+  const [sslPolling, setSslPolling] = useState(
+    () => serverStatus.sslJob?.status === "running"
+  );
+  const [sslLog, setSslLog] = useState<string | null>(
+    () => serverStatus.sslJob?.log ?? null
+  );
   const [sslLogCopied, setSslLogCopied] = useState(false);
 
   // Step 5: Storage (Local or S3)
@@ -261,6 +266,48 @@ export function ServerSetupWizard({
     }
   };
 
+  useEffect(() => {
+    if (serverStatus.sslJob?.log) {
+      setSslLog(serverStatus.sslJob.log);
+    }
+    if (serverStatus.sslJob?.status === "running") {
+      setSslPolling(true);
+    }
+  }, [serverStatus.sslJob?.status, serverStatus.sslJob?.log]);
+
+  useEffect(() => {
+    if (!sslPolling) return;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      try {
+        const status = await api.getServerStatus();
+        if (cancelled) return;
+        if (status.sslJob?.log) {
+          setSslLog(status.sslJob.log);
+        }
+        if (status.steps.sslIssued || status.sslJob?.status === "succeeded") {
+          setSslPolling(false);
+          setSslJustIssued(true);
+          onStatusUpdated(status);
+          setNotice({ type: "ok", text: tr("wizardSslRedirectNotice") });
+        } else if (status.sslJob?.status === "failed") {
+          setSslPolling(false);
+          onStatusUpdated(status);
+          setNotice({
+            type: "err",
+            text: status.sslJob.log || "SSL certificate issuance failed."
+          });
+        }
+      } catch {
+        // Keep polling on transient network glitches
+      }
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [sslPolling, onStatusUpdated, tr]);
+
   const handleIssueSsl = async (e: FormEvent) => {
     e.preventDefault();
     setNotice(null);
@@ -268,13 +315,19 @@ export function ServerSetupWizard({
     setSslLogCopied(false);
     setBusy(true);
     try {
-      const res = await api.setupIssueSsl({ email: sslEmail.trim() });
-      if (res.output && res.output.trim().length > 0) {
+      const res = await api.setupIssueSsl({ email: sslEmail.trim(), async: true });
+      if (res.sslJob?.log) {
+        setSslLog(res.sslJob.log);
+      } else if (res.output && res.output.trim().length > 0) {
         setSslLog(res.output.trim());
       }
-      await refreshStatus();
-      setSslJustIssued(true);
-      setNotice({ type: "ok", text: tr("wizardSslRedirectNotice") });
+      if (res.sslJob?.status === "running") {
+        setSslPolling(true);
+      } else {
+        await refreshStatus();
+        setSslJustIssued(true);
+        setNotice({ type: "ok", text: tr("wizardSslRedirectNotice") });
+      }
     } catch (err) {
       const msg = (err as Error).message;
       setNotice({ type: "err", text: msg });
@@ -920,13 +973,13 @@ export function ServerSetupWizard({
                 />
                 <button
                   type="submit"
-                  disabled={busy}
+                  disabled={busy || sslPolling}
                   className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-5 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-60"
                 >
-                  {busy && <ButtonSpinner className="w-4 h-4" />}
+                  {(busy || sslPolling) && <ButtonSpinner className="w-4 h-4" />}
                   {tr("issueSslAndRestartBtn")}
                 </button>
-                {busy && (
+                {(busy || sslPolling) && (
                   <p className="text-xs text-amber-600 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
                     {tr("wizardSslRunningHint")}
                   </p>

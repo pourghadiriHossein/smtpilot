@@ -3138,3 +3138,116 @@ async fn server_setup_wizard_and_inactive_login_guard() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["data"]["server"]["sslCertbotEmail"], "renew@setup.smtpilot.test");
 }
+
+#[tokio::test]
+async fn server_setup_async_ssl_job_and_status_polling() {
+    let mem_store = Arc::new(InMemoryStore::empty());
+    let mem_repos = Repositories::from_store(mem_store.clone());
+    let mut mem_adapters = test_adapters();
+    mem_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        mem_adapters.token_service.clone(),
+        mem_repos.users.clone(),
+    ));
+    let state = AppState::from_parts(mem_repos, mem_adapters);
+    state.sync_registered_endpoints().await.unwrap();
+    state
+        .bootstrap_ags_access(&smtpilot_api::registry::default_registries_dir(), None, None, None)
+        .await
+        .unwrap();
+    state.server.ensure_server_exists().await.unwrap();
+    let app = smtpilot_api::build_router(state);
+
+    let (status, _) = send_req(
+        &app,
+        "POST",
+        "/api/v1/server/setup/admin",
+        Some(json!({
+            "username": "rootadmin",
+            "email": "root@setup.smtpilot.test",
+            "password": "StrongPassword123!",
+            "confirmPassword": "StrongPassword123!"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, login_body) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({
+            "username": "rootadmin",
+            "password": "StrongPassword123!"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = login_body["data"]["token"].as_str().expect("token").to_string();
+    let admin_header = format!("Bearer {}", token);
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/server/setup/domain",
+        Some(json!({
+            "domain": "async.smtpilot.test",
+            "mailHostname": "mail.async.smtpilot.test",
+            "ipv4": "185.10.20.30"
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    {
+        use smtpilot_domain::ServerRepository;
+        let mut srv = mem_store.get_active().await.unwrap().unwrap();
+        if let Some(steps) = srv.meta.get_mut("steps").and_then(|v| v.as_object_mut()) {
+            steps.insert("dnsVerified".to_string(), json!(true));
+        }
+        mem_store.save(srv).await.unwrap();
+    }
+
+    let _ = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/settings/ssl/install-certbot",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+
+    let (status, body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/server/setup/issue-ssl",
+        Some(json!({ "email": "ops@async.smtpilot.test", "async": true })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["sslJob"]["status"], "running");
+
+    let mut completed = false;
+    for _ in 0..20 {
+        let req = Request::builder()
+            .method("GET")
+            .uri("/api/v1/server/status")
+            .header("host", "async.smtpilot.test")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let st = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let status_body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(st, StatusCode::OK);
+        if status_body["data"]["steps"]["sslIssued"] == true
+            && status_body["data"]["sslJob"]["status"] == "succeeded"
+        {
+            completed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(completed, "async SSL job did not reach succeeded state");
+}

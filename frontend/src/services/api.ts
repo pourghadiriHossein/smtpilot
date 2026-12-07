@@ -654,8 +654,17 @@ export const api = {
     }>("/server/setup/verify-dns", {
       method: "POST"
     }),
-  setupIssueSsl: (payload: { email: string }) =>
-    request<{ server: ServerRecord; output?: string }>("/server/setup/issue-ssl", {
+  setupIssueSsl: (payload: { email: string; async?: boolean }) =>
+    request<{
+      server: ServerRecord;
+      output?: string;
+      sslJob?: {
+        status: "running" | "succeeded" | "failed" | string;
+        startedAt?: string | null;
+        finishedAt?: string | null;
+        log?: string | null;
+      };
+    }>("/server/setup/issue-ssl", {
       method: "POST",
       body: JSON.stringify(payload)
     }),

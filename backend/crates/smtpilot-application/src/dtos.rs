@@ -363,6 +363,8 @@ pub struct SetupDomainDto {
 #[serde(rename_all = "camelCase")]
 pub struct SetupSslDto {
     pub email: String,
+    #[serde(default)]
+    pub r#async: bool,
 }
 
 #[derive(Debug, Deserialize)]
