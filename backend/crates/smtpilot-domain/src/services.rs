@@ -265,3 +265,67 @@ pub trait ServerProbe: Send + Sync {
     async fn detect_public_ipv4(&self) -> Option<String>;
     async fn check_port_25_outbound(&self) -> bool;
 }
+
+/// Root folder prefix used for both S3 object keys and local media storage.
+pub const STORAGE_ROOT_PREFIX: &str = "smtpilot";
+
+/// Sanitizes a user-supplied filename for safe hierarchical storage keys.
+pub fn sanitize_storage_filename(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let mut out = String::with_capacity(base.len());
+    for ch in base.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_start_matches('.');
+    if trimmed.is_empty() {
+        "file".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Builds a unified storage key under `smtpilot/<category_path>/<filename>`.
+pub fn build_storage_key(category_path: &str, filename: &str) -> String {
+    let clean_cat = category_path
+        .trim_matches('/')
+        .strip_prefix(STORAGE_ROOT_PREFIX)
+        .unwrap_or(category_path.trim_matches('/'))
+        .trim_matches('/');
+    let clean_file = filename.trim_start_matches('/');
+    if clean_cat.is_empty() {
+        format!("{}/{}", STORAGE_ROOT_PREFIX, clean_file)
+    } else {
+        format!("{}/{}/{}", STORAGE_ROOT_PREFIX, clean_cat, clean_file)
+    }
+}
+
+#[cfg(test)]
+mod storage_key_tests {
+    use super::*;
+
+    #[test]
+    fn builds_hierarchical_keys_under_smtpilot_root() {
+        assert_eq!(
+            build_storage_key("message", "report.pdf"),
+            "smtpilot/message/report.pdf"
+        );
+        assert_eq!(
+            build_storage_key("/domain/bimi/user-1/", "logo.svg"),
+            "smtpilot/domain/bimi/user-1/logo.svg"
+        );
+        assert_eq!(
+            build_storage_key("smtpilot/message", "a.txt"),
+            "smtpilot/message/a.txt"
+        );
+    }
+
+    #[test]
+    fn sanitizes_filenames_safely() {
+        assert_eq!(sanitize_storage_filename("../../my file (1).pdf"), "my_file__1_.pdf");
+        assert_eq!(sanitize_storage_filename("..."), "file");
+    }
+}

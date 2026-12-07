@@ -8,12 +8,12 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    AppError, DispatchPayload, DkimSigner, DomainDnsStatus, EmailAttachmentInput,
-    IpPoolRepository, IpStatus, MailAccountRepository, MailAccountStatus, MailLog,
-    MailLogRepository, MailLogStatus, MailTransport, ManagedDomainRepository, Media,
-    MediaRepository, MimeComposeInput, MimeComposer, ObjectStorage, ObjectUploadInput, SendingIp,
-    SendingIpRepository, ServerRepository, SettingRepository, StreamType, SuppressionRepository,
-    TrashFilter,
+    build_storage_key, sanitize_storage_filename, AppError, DispatchPayload, DkimSigner,
+    DomainDnsStatus, EmailAttachmentInput, IpPoolRepository, IpStatus, MailAccountRepository,
+    MailAccountStatus, MailLog, MailLogRepository, MailLogStatus, MailTransport,
+    ManagedDomainRepository, Media, MediaRepository, MimeComposeInput, MimeComposer, ObjectStorage,
+    ObjectUploadInput, SendingIp, SendingIpRepository, ServerRepository, SettingRepository,
+    StreamType, SuppressionRepository, TrashFilter,
 };
 
 use crate::dtos::SendMailboxEmailDto;
@@ -256,7 +256,8 @@ impl MailSendService {
             let mut uploaded_links = Vec::with_capacity(decoded_attachments.len());
             for att in decoded_attachments {
                 let media_id = Uuid::new_v4();
-                let obj_key = format!("attachments/{}/{}", media_id, att.filename);
+                let safe_name = sanitize_storage_filename(&att.filename);
+                let obj_key = build_storage_key("message", &format!("{}_{}", media_id, safe_name));
                 let checksum: String = Sha256::digest(&att.content)
                     .iter()
                     .map(|b| format!("{:02x}", b))

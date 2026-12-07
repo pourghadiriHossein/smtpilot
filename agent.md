@@ -54,6 +54,9 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Unified `smtpilot/` Hierarchical Storage Key Standard (2026-12-07)**:
+  - Added `STORAGE_ROOT_PREFIX` (`"smtpilot"`), `sanitize_storage_filename`, and `build_storage_key` in `smtpilot-domain/src/services.rs` with unit tests.
+  - Updated `MailSendService` (`smtpilot/message/<media_id>_<filename>.<ext>`) and `ManagedDomainService` (`smtpilot/domain/bimi/<user_id>/<media_id>.svg`) so both S3 and local disk storage organize all objects under a single `smtpilot/` root folder. Updated `docs/technical/s3_and_stalwart_storage.md`.
 - **Async Background SSL Job & 2s Status/Log Polling (2026-12-07)**:
   - Added `SetupSslDto.async` (`dtos.rs`), `SslJobState`, `ServerPublicStatus.ssl_job`, and `ServerService::setup_issue_ssl_async` (`server_service.rs`, `controllers/server.rs`) so Certbot runs in a detached `tokio::spawn` task and persists `running`/`succeeded`/`failed` state + logs in `server.meta["sslJob"]`, preventing 5s HTTP client/NAT drops (`HTTP 499` / `Failed to fetch`) from aborting Certbot.
   - Updated `frontend/src/types/api.ts`, `frontend/src/services/api.ts`, and `ServerSetupWizard.tsx` to submit `{ email, async: true }`, poll `GET /api/v1/server/status` every 2 seconds (and auto-resume polling on reload if `sslJob.status === "running"`), and stream the live log/error into the Step 4 log console. Added `server_setup_async_ssl_job_and_status_polling` integration test.

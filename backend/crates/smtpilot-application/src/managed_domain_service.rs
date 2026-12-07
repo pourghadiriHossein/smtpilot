@@ -9,12 +9,13 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    apply_required, build_media_link, validate_not_null_when_specified, AppError,
-    CertbotInstallResult, CertbotIssueInput, CertbotIssueResult, CertbotManager, CertbotStatus,
-    DkimSigner, DnsInspector, DnsRecordType, DnsRecordVerificationStatus, DomainDnsRecord,
-    DomainDnsStatus, ManagedDomain, ManagedDomainRepository, ManagedDomainStatus, Media,
-    MediaRepository, ObjectStorage, ObjectUploadInput, PanelDomainDnsReport, PatchField, SendingIp,
-    SendingIpRepository, ServerRepository, Setting, SettingCategory, SettingRepository, TrashFilter,
+    apply_required, build_media_link, build_storage_key, validate_not_null_when_specified,
+    AppError, CertbotInstallResult, CertbotIssueInput, CertbotIssueResult, CertbotManager,
+    CertbotStatus, DkimSigner, DnsInspector, DnsRecordType, DnsRecordVerificationStatus,
+    DomainDnsRecord, DomainDnsStatus, ManagedDomain, ManagedDomainRepository, ManagedDomainStatus,
+    Media, MediaRepository, ObjectStorage, ObjectUploadInput, PanelDomainDnsReport, PatchField,
+    SendingIp, SendingIpRepository, ServerRepository, Setting, SettingCategory, SettingRepository,
+    TrashFilter,
 };
 
 use crate::dtos::{
@@ -376,7 +377,10 @@ impl ManagedDomainService {
         };
 
         let media_id = Uuid::new_v4();
-        let key = format!("bimi/{}/{}.svg", owner_user_id, media_id);
+        let key = build_storage_key(
+            &format!("domain/bimi/{}", owner_user_id),
+            &format!("{}.svg", media_id),
+        );
         let checksum: String = Sha256::digest(&bytes)
             .iter()
             .map(|b| format!("{:02x}", b))
