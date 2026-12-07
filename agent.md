@@ -54,6 +54,10 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Post-SSL Direct-IP Blocking, Auto-Redirect to Domain & S3 Test/Save Split (2026-12-07)**:
+  - Updated `frontend/Dockerfile` and `frontend/docker-entrypoint-ssl.sh` so once SSL certificates exist, direct HTTP/HTTPS access by server IP is blocked (`403` on HTTP catch-all, `ssl_reject_handshake on` on HTTPS catch-all) and `http://<domain>` redirects (`301`) to `https://<domain>`.
+  - Updated `ServerSetupWizard.tsx` to hold Step 4 when `sslJustIssued` or `needsDomainRedirect` is true and auto-redirect to `https://<domain>/admin` after 4 seconds.
+  - Fixed S3 storage payload mismatch in `ServerSetupWizard.tsx` & `api.ts` (`s3Endpoint`..`s3ForcePathStyle` + `SetupStorageDto` aliases), surfaced `json.errors` field validation details in `api.ts`, and added `testOnly` support in `SetupStorageDto`/`ServerService` with a separate **Test S3 Connection** button in Step 5.
 - **Certbot `--webroot` Shared Volume (`/var/www/certbot`) Upgrade (2026-12-07)**:
   - Replaced proxied `--standalone` challenge with static Nginx `--webroot` serving (`smtpilot_certbot_webroot` shared volume mounted at `/var/www/certbot` in `backend` and `:ro` in `frontend`), configured via `CERTBOT_WEBROOT` in `docker-compose.yml` and `resolve_certbot_challenge()` in `server_service.rs` + `certbot.rs`.
 - **IPv6 `AAAA` DNS Records for Platform Domain & Canonical IPv6 Matching (2026-12-07)**:

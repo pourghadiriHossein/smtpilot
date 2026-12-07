@@ -183,13 +183,21 @@ export function ServerSetupWizard({
     return next;
   };
 
+  const needsDomainRedirect = Boolean(
+    steps.sslIssued &&
+      serverStatus.domain &&
+      typeof window !== "undefined" &&
+      (window.location.hostname.toLowerCase() !== serverStatus.domain.toLowerCase() ||
+        window.location.protocol !== "https:")
+  );
+
   const activeStep = !steps.adminCreated
     ? 1
     : !steps.domainConfigured
       ? 2
       : !steps.dnsVerified
         ? 3
-        : !steps.sslIssued
+        : !steps.sslIssued || sslJustIssued || needsDomainRedirect
           ? 4
           : !steps.storageConfigured
             ? 5
@@ -308,6 +316,16 @@ export function ServerSetupWizard({
     };
   }, [sslPolling, onStatusUpdated, tr]);
 
+  useEffect(() => {
+    if (!serverStatus.domain) return;
+    if (!sslJustIssued && !needsDomainRedirect) return;
+    const targetUrl = `https://${serverStatus.domain}/admin`;
+    const timer = window.setTimeout(() => {
+      window.location.href = targetUrl;
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [sslJustIssued, needsDomainRedirect, serverStatus.domain]);
+
   const handleIssueSsl = async (e: FormEvent) => {
     e.preventDefault();
     setNotice(null);
@@ -361,27 +379,43 @@ export function ServerSetupWizard({
     }
   };
 
+  const buildStoragePayload = (testOnly: boolean) => ({
+    disk: storageDisk,
+    testOnly,
+    ...(storageDisk === "s3"
+      ? {
+          s3Endpoint: s3Endpoint.trim(),
+          s3Bucket: s3Bucket.trim(),
+          s3Region: s3Region.trim() || "us-east-1",
+          s3AccessKey: s3AccessKeyId.trim(),
+          s3SecretKey: s3SecretAccessKey.trim(),
+          s3PublicBaseUrl: s3PublicBaseUrl.trim() || undefined,
+          s3ForcePathStyle: s3ForcePathStyle
+        }
+      : {})
+  });
+
+  const handleTestStorage = async () => {
+    setNotice(null);
+    setBusy(true);
+    try {
+      await api.setupConfigureStorage(buildStoragePayload(true));
+      setNotice({ type: "ok", text: tr("storageConnectionTestOk") });
+    } catch (err) {
+      setNotice({ type: "err", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveStorage = async (e: FormEvent) => {
     e.preventDefault();
     setNotice(null);
     setBusy(true);
     try {
-      await api.setupConfigureStorage({
-        disk: storageDisk,
-        ...(storageDisk === "s3"
-          ? {
-              endpoint: s3Endpoint.trim(),
-              bucket: s3Bucket.trim(),
-              region: s3Region.trim() || "us-east-1",
-              accessKeyId: s3AccessKeyId.trim(),
-              secretAccessKey: s3SecretAccessKey.trim(),
-              publicBaseUrl: s3PublicBaseUrl.trim() || undefined,
-              forcePathStyle: s3ForcePathStyle
-            }
-          : {})
-      });
+      await api.setupConfigureStorage(buildStoragePayload(false));
       await refreshStatus();
-      setNotice({ type: "ok", text: tr("saveAndTestStorageBtn") });
+      setNotice({ type: "ok", text: tr("saveStorageBtn") });
     } catch (err) {
       setNotice({ type: "err", text: (err as Error).message });
     } finally {
@@ -960,7 +994,7 @@ export function ServerSetupWizard({
         {activeStep === 4 && isSuperAdmin && (
           <div className={`${cardCls} space-y-4`}>
             <h2 className="text-lg font-bold">{tr("wizardStepSsl")}</h2>
-            {!sslJustIssued ? (
+            {!sslJustIssued && !needsDomainRedirect ? (
               <form onSubmit={handleIssueSsl} className="space-y-3">
                 <input
                   type="email"
@@ -990,9 +1024,12 @@ export function ServerSetupWizard({
                 <p className="text-sm text-emerald-600 dark:text-emerald-300">
                   {tr("wizardSslRedirectNotice")}
                 </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {tr("wizardSslAutoRedirecting")}
+                </p>
                 {serverStatus.domain && (
                   <a
-                    href={`https://${serverStatus.domain}/login`}
+                    href={`https://${serverStatus.domain}/admin`}
                     className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-5 py-2.5 text-sm font-semibold"
                   >
                     <ExternalLink className="w-4 h-4" />
@@ -1145,14 +1182,27 @@ export function ServerSetupWizard({
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-5 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-60"
-            >
-              {busy && <ButtonSpinner className="w-4 h-4" />}
-              {tr("saveAndTestStorageBtn")}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              {storageDisk === "s3" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleTestStorage}
+                  className="inline-flex items-center gap-2 border border-emerald-500/50 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/10 rounded-xl px-5 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {busy && <ButtonSpinner className="w-4 h-4" />}
+                  {tr("testStorageConnectionBtn")}
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-5 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {busy && <ButtonSpinner className="w-4 h-4" />}
+                {tr("saveStorageBtn")}
+              </button>
+            </div>
           </form>
         )}
 

@@ -154,11 +154,14 @@ pub async fn setup_configure_storage(
     State(state): State<AppState>,
     Json(dto): Json<SetupStorageDto>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let test_only = dto.test_only;
     let server = state.server.setup_configure_storage(dto).await?;
-    Ok(ok_response(
-        "Storage configured and verified successfully.",
-        json!({ "server": server }),
-    ))
+    let msg = if test_only {
+        "S3 connection test succeeded."
+    } else {
+        "Storage configured and verified successfully."
+    };
+    Ok(ok_response(msg, json!({ "server": server })))
 }
 
 pub async fn setup_send_verify_email(

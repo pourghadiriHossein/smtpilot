@@ -677,6 +677,10 @@ impl ServerService {
                 })
                 .await?;
 
+            if dto.test_only {
+                return Ok(server);
+            }
+
             let pairs = [
                 ("mail.s3_enabled", "S3 Storage Enabled", Some("true".to_string()), false),
                 ("mail.s3_endpoint", "S3 Endpoint URL", Some(endpoint), false),

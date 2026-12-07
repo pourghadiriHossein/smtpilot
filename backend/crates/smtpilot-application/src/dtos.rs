@@ -372,18 +372,20 @@ pub struct SetupSslDto {
 pub struct SetupStorageDto {
     pub disk: String,
     #[serde(default)]
+    pub test_only: bool,
+    #[serde(default, alias = "endpoint")]
     pub s3_endpoint: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "region")]
     pub s3_region: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "bucket")]
     pub s3_bucket: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "accessKeyId")]
     pub s3_access_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "secretAccessKey")]
     pub s3_secret_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "publicBaseUrl")]
     pub s3_public_base_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "forcePathStyle")]
     pub s3_force_path_style: Option<bool>,
 }
 

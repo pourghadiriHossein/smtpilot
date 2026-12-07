@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 
+HTTP_CONF="/etc/nginx/conf.d/default.conf"
+HTTP_TEMPLATE="/etc/nginx/default.http.conf"
 SSL_CONF="/etc/nginx/conf.d/ssl.conf"
 LIVE_DIR="/etc/letsencrypt/live"
 LAST_FINGERPRINT=""
@@ -25,8 +27,34 @@ compute_fingerprint() {
 }
 
 write_ssl_conf() {
-    tmp_conf="${SSL_CONF}.tmp"
-    : > "$tmp_conf"
+    tmp_ssl="${SSL_CONF}.tmp"
+    tmp_http="${HTTP_CONF}.tmp"
+
+    cat > "$tmp_ssl" <<'EOF'
+server {
+    listen 443 ssl default_server;
+    server_name _;
+    ssl_reject_handshake on;
+}
+EOF
+
+    cat > "$tmp_http" <<'EOF'
+server {
+    listen 80 default_server;
+    server_name _;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location / {
+        return 403;
+    }
+}
+EOF
+
     has_domains="false"
 
     for dir in "$LIVE_DIR"/*; do
@@ -36,7 +64,23 @@ write_ssl_conf() {
         key="$dir/privkey.pem"
         if [ -f "$cert" ] && [ -f "$key" ]; then
             has_domains="true"
-            cat >> "$tmp_conf" <<EOF
+            cat >> "$tmp_http" <<EOF
+server {
+    listen 80;
+    server_name ${domain};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files \$uri =404;
+    }
+
+    location / {
+        return 301 https://\$host\$request_uri;
+    }
+}
+EOF
+            cat >> "$tmp_ssl" <<EOF
 server {
     listen 443 ssl;
     http2 on;
@@ -79,16 +123,23 @@ EOF
     done
 
     if [ "$has_domains" = "true" ]; then
-        mv "$tmp_conf" "$SSL_CONF"
+        mv "$tmp_ssl" "$SSL_CONF"
+        mv "$tmp_http" "$HTTP_CONF"
         if nginx -t >/dev/null 2>&1; then
             # Allow any in-flight HTTP-01 / setup/issue-ssl response to flush before reloading Nginx
             sleep 3
             nginx -s reload >/dev/null 2>&1 || true
         else
             rm -f "$SSL_CONF"
+            if [ -f "$HTTP_TEMPLATE" ]; then
+                cp "$HTTP_TEMPLATE" "$HTTP_CONF"
+            fi
         fi
     else
-        rm -f "$tmp_conf" "$SSL_CONF"
+        rm -f "$tmp_ssl" "$tmp_http" "$SSL_CONF"
+        if [ -f "$HTTP_TEMPLATE" ]; then
+            cp "$HTTP_TEMPLATE" "$HTTP_CONF"
+        fi
     fi
 }
 
@@ -99,18 +150,19 @@ sync_ssl_config() {
         if [ -n "$current_fp" ]; then
             write_ssl_conf
         else
-            if [ -f "$SSL_CONF" ]; then
-                rm -f "$SSL_CONF"
-                nginx -s reload >/dev/null 2>&1 || true
+            rm -f "$SSL_CONF"
+            if [ -f "$HTTP_TEMPLATE" ]; then
+                cp "$HTTP_TEMPLATE" "$HTTP_CONF"
             fi
+            nginx -s reload >/dev/null 2>&1 || true
         fi
     fi
 }
 
-# Sync before starting Nginx so container restarts keep HTTPS active immediately
+# Sync before starting Nginx so container restarts keep HTTPS + IP-blocking active immediately
 sync_ssl_config
 
-# Watch /etc/letsencrypt/live every 5s to auto-enable HTTPS after wizard SSL issuance
+# Watch /etc/letsencrypt/live every 5s to auto-enable HTTPS + IP-blocking after wizard SSL issuance
 (
     while true; do
         sleep 5

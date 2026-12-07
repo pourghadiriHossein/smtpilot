@@ -1044,8 +1044,12 @@
     "fa": "کپی لاگ"
   },
   "wizardSslRedirectNotice": {
-    "en": "SSL issued! Click below to reopen the panel via your HTTPS domain and sign in again.",
-    "fa": "گواهی SSL با موفقیت صادر شد! برای ورود مجدد از طریق دامنه امن HTTPS روی دکمه زیر کلیک کنید."
+    "en": "SSL issued! Redirecting you to your HTTPS domain...",
+    "fa": "گواهی SSL با موفقیت صادر شد! در حال انتقال به دامنه امن HTTPS..."
+  },
+  "wizardSslAutoRedirecting": {
+    "en": "Redirecting automatically in a few seconds (or click below)...",
+    "fa": "انتقال خودکار تا چند ثانیه دیگر انجام می‌شود (یا روی دکمه زیر کلیک کنید)..."
   },
   "reopenOnDomainBtn": {
     "en": "Open Domain & Login",
@@ -1150,6 +1154,18 @@
   "saveAndTestStorageBtn": {
     "en": "Save & Test Storage",
     "fa": "ذخیره و تست اتصال فضای ذخیره‌سازی"
+  },
+  "testStorageConnectionBtn": {
+    "en": "Test S3 Connection",
+    "fa": "تست اتصال S3"
+  },
+  "saveStorageBtn": {
+    "en": "Save Storage Settings",
+    "fa": "ذخیره تنظیمات فضای ذخیره‌سازی"
+  },
+  "storageConnectionTestOk": {
+    "en": "S3 connection test succeeded!",
+    "fa": "اتصال به S3 با موفقیت برقرار شد!"
   },
   "s3EndpointLabel": {
     "en": "S3 Endpoint URL",

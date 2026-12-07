@@ -99,9 +99,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
 
     if (!res.ok) {
-      const fallbackMsg =
-        raw.trim() || `Server error (HTTP ${res.status}). Check that backend is running.`;
-      throw new ApiError(res.status, json?.message || fallbackMsg);
+      let msg =
+        json?.message ||
+        raw.trim() ||
+        `Server error (HTTP ${res.status}). Check that backend is running.`;
+      if (json?.errors && typeof json.errors === "object") {
+        const details = Object.entries(json.errors)
+          .flatMap(([field, msgs]) =>
+            Array.isArray(msgs) ? msgs.map((m) => `${field}: ${m}`) : []
+          )
+          .filter(Boolean);
+        if (details.length > 0) {
+          msg = details.join(" | ");
+        }
+      }
+      throw new ApiError(res.status, msg);
     }
 
     if (!json) {
@@ -670,13 +682,14 @@ export const api = {
     }),
   setupConfigureStorage: (payload: {
     disk: "local" | "s3";
-    endpoint?: string;
-    bucket?: string;
-    region?: string;
-    accessKeyId?: string;
-    secretAccessKey?: string;
-    publicBaseUrl?: string;
-    forcePathStyle?: boolean;
+    testOnly?: boolean;
+    s3Endpoint?: string;
+    s3Bucket?: string;
+    s3Region?: string;
+    s3AccessKey?: string;
+    s3SecretKey?: string;
+    s3PublicBaseUrl?: string;
+    s3ForcePathStyle?: boolean;
   }) =>
     request<{ server: ServerRecord }>("/server/setup/storage", {
       method: "POST",
