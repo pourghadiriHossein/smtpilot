@@ -3,6 +3,7 @@ export interface ApiResponse<T> {
   code: number;
   message: string;
   data: T;
+  errors?: Record<string, string[]> | null;
 }
 
 export interface AuthUser {
