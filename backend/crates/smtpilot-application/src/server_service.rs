@@ -455,13 +455,14 @@ impl ServerService {
         }
 
         let started_at = Utc::now();
+        let (challenge_method, _) = resolve_certbot_challenge();
         let running_job = SslJobState {
             status: "running".to_string(),
             started_at: Some(started_at),
             finished_at: None,
             log: Some(format!(
-                "Requesting Let's Encrypt certificate for {} (HTTP-01 standalone challenge)...",
-                domain
+                "Requesting Let's Encrypt certificate for {} (HTTP-01 {} challenge)...",
+                domain, challenge_method
             )),
         };
         server.meta = set_ssl_job(server.meta, &running_job);
@@ -477,13 +478,14 @@ impl ServerService {
         email: String,
         started_at: chrono::DateTime<Utc>,
     ) {
+        let (challenge_method, webroot) = resolve_certbot_challenge();
         let result = self
             .certbot
             .issue_certificate(&CertbotIssueInput {
                 domain,
                 email: email.clone(),
-                challenge_method: "standalone".to_string(),
-                webroot: None,
+                challenge_method,
+                webroot,
             })
             .await;
 
@@ -556,13 +558,14 @@ impl ServerService {
             ));
         }
 
+        let (challenge_method, webroot) = resolve_certbot_challenge();
         let res = self
             .certbot
             .issue_certificate(&CertbotIssueInput {
                 domain,
                 email: email.clone(),
-                challenge_method: "standalone".to_string(),
-                webroot: None,
+                challenge_method,
+                webroot,
             })
             .await?;
 
@@ -914,5 +917,12 @@ fn set_ssl_job(mut meta: serde_json::Value, job: &SslJobState) -> serde_json::Va
         meta
     } else {
         json!({ "sslJob": job })
+    }
+}
+
+fn resolve_certbot_challenge() -> (String, Option<String>) {
+    match std::env::var("CERTBOT_WEBROOT") {
+        Ok(dir) if !dir.trim().is_empty() => ("webroot".to_string(), Some(dir.trim().to_string())),
+        _ => ("standalone".to_string(), None),
     }
 }

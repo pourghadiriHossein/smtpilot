@@ -865,6 +865,14 @@ impl ManagedDomainService {
                 now,
             ),
         ];
+        append_panel_aaaa_records(
+            &mut records,
+            managed_domain.id,
+            &normalized_domain,
+            mail_hostname,
+            server_ipv6.as_deref(),
+            now,
+        );
 
         let active_ips = self
             .sending_ips
@@ -1104,6 +1112,14 @@ impl ManagedDomainService {
                 now,
             ),
         ];
+        append_panel_aaaa_records(
+            &mut records,
+            managed_domain.id,
+            &normalized_domain,
+            mail_hostname,
+            ipv6,
+            now,
+        );
 
         let active_ips = self.sending_ips.list(None, TrashFilter::ActiveOnly).await?;
         records.extend(build_mail_dns_records(
@@ -1597,9 +1613,21 @@ pub fn dns_record_matches(record: &DomainDnsRecord, observed: &[String]) -> bool
     }
 
     match record.record_type {
-        DnsRecordType::A | DnsRecordType::Aaaa => {
+        DnsRecordType::A => {
             let exp = expected_raw.to_lowercase();
             observed.iter().any(|line| line.trim().to_lowercase() == exp)
+        }
+        DnsRecordType::Aaaa => {
+            if let Ok(exp_addr) = expected_raw.parse::<std::net::Ipv6Addr>() {
+                observed.iter().any(|line| {
+                    line.trim()
+                        .parse::<std::net::Ipv6Addr>()
+                        .is_ok_and(|obs_addr| obs_addr == exp_addr)
+                })
+            } else {
+                let exp = expected_raw.to_lowercase();
+                observed.iter().any(|line| line.trim().to_lowercase() == exp)
+            }
         }
         DnsRecordType::Cname | DnsRecordType::Ns | DnsRecordType::Ptr => {
             let exp = expected_raw.trim_end_matches('.').to_lowercase();
@@ -1848,4 +1876,58 @@ mod tests {
             &["\"v=BIMI1; l=https://smart-space.xyz/logo.svg; a=;\"".to_string()]
         ));
     }
+
+    #[test]
+    fn append_panel_aaaa_records_and_canonical_ipv6_matching_work() {
+        let now = Utc::now();
+        let mut records = Vec::new();
+        append_panel_aaaa_records(
+            &mut records,
+            Uuid::new_v4(),
+            "servesupport.top",
+            "mail.servesupport.top",
+            Some("2001:0db8:0000::1"),
+            now,
+        );
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].purpose.as_deref(), Some("panel_root_aaaa"));
+        assert_eq!(records[1].purpose.as_deref(), Some("mail_host_aaaa"));
+        assert!(dns_record_matches(
+            &records[0],
+            &["2001:db8::1".to_string()]
+        ));
+    }
+}
+
+fn append_panel_aaaa_records(
+    records: &mut Vec<DomainDnsRecord>,
+    domain_id: Uuid,
+    panel_domain: &str,
+    mail_hostname: &str,
+    ipv6: Option<&str>,
+    now: chrono::DateTime<Utc>,
+) {
+    let Some(v6) = ipv6.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    records.push(make_dns_record(
+        domain_id,
+        DnsRecordType::Aaaa,
+        panel_domain.to_string(),
+        v6.to_string(),
+        3600,
+        None,
+        "panel_root_aaaa",
+        now,
+    ));
+    records.push(make_dns_record(
+        domain_id,
+        DnsRecordType::Aaaa,
+        mail_hostname.to_string(),
+        v6.to_string(),
+        3600,
+        None,
+        "mail_host_aaaa",
+        now,
+    ));
 }

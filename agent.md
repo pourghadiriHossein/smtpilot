@@ -54,6 +54,11 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Certbot `--webroot` Shared Volume (`/var/www/certbot`) Upgrade (2026-12-07)**:
+  - Replaced proxied `--standalone` challenge with static Nginx `--webroot` serving (`smtpilot_certbot_webroot` shared volume mounted at `/var/www/certbot` in `backend` and `:ro` in `frontend`), configured via `CERTBOT_WEBROOT` in `docker-compose.yml` and `resolve_certbot_challenge()` in `server_service.rs` + `certbot.rs`.
+- **IPv6 `AAAA` DNS Records for Platform Domain & Canonical IPv6 Matching (2026-12-07)**:
+  - Added `append_panel_aaaa_records` (`panel_root_aaaa` & `mail_host_aaaa`) to `provision_platform_domain_for_server` and `switch_to_domain` in `managed_domain_service.rs` so configuring server IPv6 emits `AAAA` records for both the panel domain and `mail.<domain>`.
+  - Updated `dns_record_matches` to compare `DnsRecordType::Aaaa` using parsed `std::net::Ipv6Addr` values (canonical matching across compressed/expanded IPv6 notations) with a unit test.
 - **Unified `smtpilot/` Hierarchical Storage Key Standard (2026-12-07)**:
   - Added `STORAGE_ROOT_PREFIX` (`"smtpilot"`), `sanitize_storage_filename`, and `build_storage_key` in `smtpilot-domain/src/services.rs` with unit tests.
   - Updated `MailSendService` (`smtpilot/message/<media_id>_<filename>.<ext>`) and `ManagedDomainService` (`smtpilot/domain/bimi/<user_id>/<media_id>.svg`) so both S3 and local disk storage organize all objects under a single `smtpilot/` root folder. Updated `docs/technical/s3_and_stalwart_storage.md`.

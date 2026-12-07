@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     certbot \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-RUN mkdir -p /app/storage/media
+RUN mkdir -p /app/storage/media /var/www/certbot
 COPY --from=builder /app/target/release/smtpilot-api /usr/local/bin/smtpilot-api
 COPY registries ./registries
 ENV HTTP_HOST=0.0.0.0

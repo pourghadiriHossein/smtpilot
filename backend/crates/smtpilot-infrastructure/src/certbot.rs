@@ -149,6 +149,7 @@ impl CertbotManager for SystemCertbotManager {
                         "Webroot path is required when using webroot challenge.",
                     )
                 })?;
+            let _ = tokio::fs::create_dir_all(webroot).await;
             cmd.arg("--webroot").args(["-w", webroot]);
         } else {
             cmd.arg("--standalone");

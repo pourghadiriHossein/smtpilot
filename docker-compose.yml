@@ -32,6 +32,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change-me-to-a-64-char-random-secret-in-production}
       JWT_TTL_SECS: ${JWT_TTL_SECS:-604800}
       MEDIA_LOCAL_DIR: ${MEDIA_LOCAL_DIR:-/app/storage/media}
+      CERTBOT_WEBROOT: ${CERTBOT_WEBROOT:-/var/www/certbot}
       DATABASE_URL: ${DATABASE_URL:-postgres://smtpilot:smtpilot_secret_password@postgres:5432/smtpilot}
       DATABASE_MAX_CONNECTIONS: ${DATABASE_MAX_CONNECTIONS:-10}
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
@@ -53,6 +54,7 @@ services:
     volumes:
       - smtpilot_media_data:/app/storage/media
       - smtpilot_letsencrypt:/etc/letsencrypt
+      - smtpilot_certbot_webroot:/var/www/certbot
 
   frontend:
     image: ${SMTPILOT_FRONTEND_IMAGE:-ghcr.io/pourghadirihossein/smtpilot-frontend:latest}
@@ -69,6 +71,7 @@ services:
       - "${FRONTEND_PORT:-8088}:80"
     volumes:
       - smtpilot_letsencrypt:/etc/letsencrypt:ro
+      - smtpilot_certbot_webroot:/var/www/certbot:ro
 
   stalwart:
     image: ghcr.io/stalwartlabs/stalwart:latest
@@ -89,3 +92,4 @@ volumes:
   smtpilot_stalwart_data:
   smtpilot_media_data:
   smtpilot_letsencrypt:
+  smtpilot_certbot_webroot:

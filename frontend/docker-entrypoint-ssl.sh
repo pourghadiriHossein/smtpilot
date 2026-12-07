@@ -53,9 +53,9 @@ server {
     index index.html;
 
     location ^~ /.well-known/acme-challenge/ {
-        proxy_pass http://backend:80;
-        proxy_http_version 1.1;
-        proxy_set_header Host \$host;
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files \$uri =404;
     }
 
     location /api/ {
