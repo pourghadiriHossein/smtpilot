@@ -1330,5 +1330,13 @@
   "serverMailSendSubtitle": {
     "en": "Send system emails and inspect delivery logs stored in server_mail_logs.",
     "fa": "ارسال ایمیل با اکانت‌های سرور و مشاهده تاریخچه ارسال در server_mail_logs."
+  },
+  "passwordUpdated": {
+    "en": "Password updated successfully.",
+    "fa": "رمز عبور با موفقیت به‌روزرسانی شد."
+  },
+  "localPartLabel": {
+    "en": "Username (Local Part)",
+    "fa": "نام کاربری ایمیل"
   }
 }
