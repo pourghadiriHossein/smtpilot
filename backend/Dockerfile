@@ -3,6 +3,7 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY migrations ./migrations
+COPY registries ./registries
 RUN cargo build --release -p smtpilot-api
 
 FROM debian:bookworm-slim
