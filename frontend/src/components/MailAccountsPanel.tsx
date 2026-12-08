@@ -563,21 +563,21 @@ export function MailAccountsPanel({
             <table className="w-full text-sm text-start">
             <thead className="text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="py-2.5 text-start">{tr("email")}</th>
-                <th className="py-2.5 text-start">{tr("displayName")}</th>
-                <th className="py-2.5 text-start">{tr("quotaDaily")}</th>
-                <th className="py-2.5 text-start">{tr("acceptRepliesLabel")}</th>
-                <th className="py-2.5 text-start">{tr("status")}</th>
-                <th className="py-2.5 text-end">{tr("actions")}</th>
+                <th className="py-2.5 px-3 text-start">{tr("email")}</th>
+                <th className="py-2.5 px-3 text-start">{tr("displayName")}</th>
+                <th className="py-2.5 px-3 text-start">{tr("quotaDaily")}</th>
+                <th className="py-2.5 px-3 text-start">{tr("acceptRepliesLabel")}</th>
+                <th className="py-2.5 px-3 text-start">{tr("status")}</th>
+                <th className="py-2.5 px-3 text-end">{tr("actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {loading ? (
-                <TableSkeletonRows rows={5} cols={5} />
+                <TableSkeletonRows rows={5} cols={6} />
               ) : accounts.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={5}
+                    colSpan={6}
                     className="py-8 text-center text-xs text-slate-500 dark:text-slate-400"
                   >
                     {tr("noMailboxesFound")}
@@ -590,14 +590,18 @@ export function MailAccountsPanel({
                   const deleteBusy = busyAction === `delete-${acc.id}`;
                   return (
                     <tr key={acc.id} className={isOpen ? "bg-rose-500/5" : ""}>
-                      <td className="py-3 font-mono text-xs font-semibold" dir="ltr">
-                        {acc.email}
+                      <td className="py-3 px-3 font-mono text-xs font-semibold">
+                        <span dir="ltr" className="inline-block">
+                          {acc.email}
+                        </span>
                       </td>
-                      <td className="py-3 text-xs">{acc.displayName ?? "—"}</td>
-                      <td className="py-3 font-mono text-xs">
-                        {acc.quotaMb} MB / {acc.dailySendLimit} day
+                      <td className="py-3 px-3 text-xs">{acc.displayName ?? "—"}</td>
+                      <td className="py-3 px-3 font-mono text-xs">
+                        <span dir="ltr" className="inline-block">
+                          {acc.quotaMb} MB / {acc.dailySendLimit} day
+                        </span>
                       </td>
-                      <td className="py-3">
+                      <td className="py-3 px-3">
                         <button
                           type="button"
                           disabled={busyAction === `replies-${acc.id}`}
@@ -611,7 +615,7 @@ export function MailAccountsPanel({
                           {acc.acceptReplies ? tr("acceptRepliesYes") : tr("acceptRepliesNo")}
                         </button>
                       </td>
-                      <td className="py-3">
+                      <td className="py-3 px-3">
                         <button
                           type="button"
                           disabled={statusBusy}
@@ -626,7 +630,7 @@ export function MailAccountsPanel({
                           {acc.status}
                         </button>
                       </td>
-                      <td className="py-3">
+                      <td className="py-3 px-3">
                         <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"

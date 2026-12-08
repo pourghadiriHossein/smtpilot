@@ -1,8 +1,9 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Copy,
   Download,
+  Filter,
   Globe,
   KeyRound,
   Mail,
@@ -15,13 +16,27 @@ import {
 import { createTranslator, type Lang } from "../i18n";
 import { api } from "../services/api";
 import type {
+  PaginationMeta,
   ServerDomain,
   ServerDomainDnsRecord,
   ServerMailAccount,
   ServerMailLog
 } from "../types/api";
 import { buildDnsExport, type DnsExportFormat } from "../utils/dnsExport";
-import { ButtonSpinner, MobileDataCard, MobileDataRow } from "./UiFeedback";
+import {
+  TableActiveFiltersBar,
+  TableFilterBar,
+  TablePaginationBar,
+  type ActiveFilter,
+  type FilterFieldOption
+} from "./DataTableControls";
+import {
+  ButtonSpinner,
+  ListSkeletonRows,
+  MobileDataCard,
+  MobileDataRow,
+  TableSkeletonRows
+} from "./UiFeedback";
 
 interface ServerMailPanelProps {
   view: "domain" | "mail-accounts" | "mail-send";
@@ -32,7 +47,44 @@ interface ServerMailPanelProps {
 const inputCls =
   "rounded-xl px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500";
 
+const PAGE_SIZE = 10;
+
+function paginateAndFilter<T>(
+  items: T[],
+  page: number,
+  filters: ActiveFilter[],
+  getField: (item: T, field: string) => string
+): { rows: T[]; meta: PaginationMeta } {
+  const filtered =
+    filters.length === 0
+      ? items
+      : items.filter((item) =>
+          filters.every((f) =>
+            getField(item, f.field).toLowerCase().includes(f.value.trim().toLowerCase())
+          )
+        );
+  const total = filtered.length;
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const safePage = Math.min(Math.max(1, page), lastPage);
+  const start = (safePage - 1) * PAGE_SIZE;
+  const rows = filtered.slice(start, start + PAGE_SIZE);
+  const from = total === 0 ? 0 : start + 1;
+  const to = start + rows.length;
+  return {
+    rows,
+    meta: {
+      total,
+      perPage: PAGE_SIZE,
+      currentPage: safePage,
+      lastPage,
+      from,
+      to
+    }
+  };
+}
+
 export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) {
+  const isFa = lang === "fa";
   const tr = createTranslator(lang);
 
   // Server Domain (read-only)
@@ -41,6 +93,11 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
   const [loadingDomain, setLoadingDomain] = useState(false);
   const [verifyingDns, setVerifyingDns] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+
+  // Shared table pagination & filter state (reset when switching views)
+  const [page, setPage] = useState(1);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filters, setFilters] = useState<ActiveFilter[]>([]);
 
   // Server Mail Accounts
   const [accounts, setAccounts] = useState<ServerMailAccount[]>([]);
@@ -110,6 +167,9 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
   };
 
   useEffect(() => {
+    setPage(1);
+    setFilters([]);
+    setFilterOpen(false);
     void loadServerDomain();
     if (view === "mail-accounts") {
       void loadAccounts();
@@ -118,6 +178,70 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
       void loadLogs();
     }
   }, [view]);
+
+  const dnsFilterFields: FilterFieldOption[] = useMemo(
+    () => [
+      { key: "type", label: "Type" },
+      { key: "name", label: "Name" },
+      { key: "purpose", label: "Purpose" },
+      { key: "verificationStatus", label: tr("status") }
+    ],
+    [lang]
+  );
+
+  const accountFilterFields: FilterFieldOption[] = useMemo(
+    () => [
+      { key: "email", label: tr("email") },
+      { key: "displayName", label: tr("displayName") },
+      { key: "status", label: tr("status") }
+    ],
+    [lang]
+  );
+
+  const logFilterFields: FilterFieldOption[] = useMemo(
+    () => [
+      { key: "fromEmail", label: "From" },
+      { key: "toEmail", label: "To" },
+      { key: "subject", label: "Subject" },
+      { key: "status", label: tr("status") }
+    ],
+    [lang]
+  );
+
+  const pagedDns = useMemo(
+    () =>
+      paginateAndFilter(dnsRecords, page, filters, (rec, field) => {
+        if (field === "type") return rec.type;
+        if (field === "name") return rec.name;
+        if (field === "purpose") return rec.purpose ?? "";
+        if (field === "verificationStatus") return rec.verificationStatus;
+        return "";
+      }),
+    [dnsRecords, page, filters]
+  );
+
+  const pagedAccounts = useMemo(
+    () =>
+      paginateAndFilter(accounts, page, filters, (acc, field) => {
+        if (field === "email") return acc.email;
+        if (field === "displayName") return acc.displayName ?? "";
+        if (field === "status") return acc.status;
+        return "";
+      }),
+    [accounts, page, filters]
+  );
+
+  const pagedLogs = useMemo(
+    () =>
+      paginateAndFilter(mailLogs, page, filters, (log, field) => {
+        if (field === "fromEmail") return log.fromEmail;
+        if (field === "toEmail") return log.toEmail;
+        if (field === "subject") return log.subject;
+        if (field === "status") return log.status;
+        return "";
+      }),
+    [mailLogs, page, filters]
+  );
 
   const copyValue = (val: string) => {
     navigator.clipboard?.writeText(val);
@@ -170,6 +294,7 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
       setDisplayName("");
       setPassword("");
       setAcceptReplies(true);
+      setPage(1);
       onNotice("ok", tr("mailboxCreated", { email: res.mailAccount.email }));
       await loadAccounts();
     } catch (err) {
@@ -251,6 +376,7 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
       setSubject("");
       setHtmlBody("");
       setTextBody("");
+      setPage(1);
       onNotice(
         "ok",
         res.dryRun
@@ -263,6 +389,24 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
     } finally {
       setSendingMail(false);
     }
+  };
+
+  const applyFilter = (field: FilterFieldOption, value: string) => {
+    setPage(1);
+    setFilters((prev) => [
+      ...prev.filter((f) => f.field !== field.key),
+      { field: field.key, label: field.label, value }
+    ]);
+  };
+
+  const removeFilter = (fieldKey: string) => {
+    setPage(1);
+    setFilters((prev) => prev.filter((f) => f.field !== fieldKey));
+  };
+
+  const clearFilters = () => {
+    setPage(1);
+    setFilters([]);
   };
 
   if (view === "domain") {
@@ -336,7 +480,7 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
           </div>
 
           {loadingDomain ? (
-            <div className="py-8 flex justify-center">
+            <div className="py-6 flex justify-center">
               <ButtonSpinner className="w-5 h-5 text-emerald-500" />
             </div>
           ) : !serverDomain ? (
@@ -344,82 +488,94 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
               {tr("serverDomainNotConfigured")}
             </div>
           ) : (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Domain</div>
-                  <div className="font-mono text-sm font-semibold mt-0.5" dir="ltr">
-                    {serverDomain.domain}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr("status")}</div>
-                  <div className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {serverDomain.status}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">SSL</div>
-                  <div className="font-mono text-xs font-semibold mt-0.5">{serverDomain.sslStatus}</div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">DNS Records</div>
-                  <div className="font-mono text-xs font-semibold mt-0.5">{dnsRecords.length}</div>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">Domain</div>
+                <div className="font-mono text-sm font-semibold mt-0.5" dir="ltr">
+                  {serverDomain.domain}
                 </div>
               </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr("status")}</div>
+                <div className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {serverDomain.status}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">SSL</div>
+                <div className="font-mono text-xs font-semibold mt-0.5">{serverDomain.sslStatus}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr("dnsRecords")}</div>
+                <div className="font-mono text-xs font-semibold mt-0.5">{dnsRecords.length}</div>
+              </div>
+            </div>
+          )}
+        </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-start">
-                  <thead className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                    <tr>
-                      <th className="py-2 text-start">Type</th>
-                      <th className="py-2 text-start">Purpose</th>
-                      <th className="py-2 text-start">Name</th>
-                      <th className="py-2 text-start">Value</th>
-                      <th className="py-2 text-start">TTL</th>
-                      <th className="py-2 text-start">{tr("status")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {dnsRecords.map((rec) => (
-                      <tr key={rec.id}>
-                        <td className="py-2.5 font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                          {rec.type}
-                        </td>
-                        <td className="py-2.5 font-mono text-slate-500 dark:text-slate-400">
-                          {rec.purpose ?? "—"}
-                        </td>
-                        <td className="py-2.5 font-mono break-all" dir="ltr">
-                          <span className="inline-flex items-center gap-1">
-                            <span>{rec.name}</span>
-                            <button
-                              type="button"
-                              onClick={() => copyValue(rec.name)}
-                              className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 cursor-pointer"
-                            >
-                              <Copy className="w-3 h-3" />
-                            </button>
-                          </span>
-                        </td>
-                        <td className="py-2.5 font-mono break-all max-w-xs" dir="ltr">
-                          <span className="inline-flex items-center gap-1">
-                            <span className="truncate max-w-[240px]" title={rec.value}>
-                              {rec.value}
+        {serverDomain && (
+          <>
+            <TableActiveFiltersBar
+              filters={filters}
+              isFa={isFa}
+              lang={lang}
+              onRemove={removeFilter}
+              onClearAll={clearFilters}
+            />
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+              <div className="px-5 py-3.5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+                <h3 className="font-semibold text-sm flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-emerald-500" />
+                  {tr("dnsRecords")}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setFilterOpen((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    filterOpen
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-emerald-500/40"
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  {tr("filter")}
+                </button>
+              </div>
+
+              <TableFilterBar
+                open={filterOpen}
+                fields={dnsFilterFields}
+                isFa={isFa}
+                lang={lang}
+                loading={loadingDomain}
+                onApply={applyFilter}
+              />
+
+              <div className="p-3.5 sm:p-5">
+                {/* Mobile Card View */}
+                <div className="md:hidden space-y-3">
+                  {loadingDomain ? (
+                    <ListSkeletonRows rows={4} />
+                  ) : pagedDns.rows.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                      {tr("tableNoRecords")}
+                    </div>
+                  ) : (
+                    pagedDns.rows.map((rec) => (
+                      <MobileDataCard key={rec.id}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                              {rec.type}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => copyValue(rec.value)}
-                              className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 cursor-pointer"
-                            >
-                              <Copy className="w-3 h-3" />
-                            </button>
-                          </span>
-                        </td>
-                        <td className="py-2.5 font-mono">{rec.ttl}</td>
-                        <td className="py-2.5">
+                            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                              {rec.purpose ?? "—"}
+                            </span>
+                          </div>
                           <span
-                            className={`px-2 py-0.5 rounded-full font-mono ${
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-mono ${
                               rec.verificationStatus === "verified"
                                 ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                                 : rec.verificationStatus === "failed"
@@ -429,15 +585,131 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
                           >
                             {rec.verificationStatus}
                           </span>
-                        </td>
+                        </div>
+
+                        <MobileDataRow label="Name" stack>
+                          <div className="flex items-center justify-between gap-2 font-mono text-xs break-all" dir="ltr">
+                            <span>{rec.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => copyValue(rec.name)}
+                              className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 shrink-0 cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </MobileDataRow>
+
+                        <MobileDataRow label="Value" stack>
+                          <div className="flex items-center justify-between gap-2 font-mono text-xs break-all" dir="ltr">
+                            <span>{rec.value}</span>
+                            <button
+                              type="button"
+                              onClick={() => copyValue(rec.value)}
+                              className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 shrink-0 cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </MobileDataRow>
+
+                        <MobileDataRow label="TTL">
+                          <span className="font-mono text-xs">{rec.ttl}</span>
+                        </MobileDataRow>
+                      </MobileDataCard>
+                    ))
+                  )}
+                </div>
+
+                {/* Desktop Table View */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-xs text-start">
+                    <thead className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                      <tr>
+                        <th className="py-2.5 px-3 text-start">Type</th>
+                        <th className="py-2.5 px-3 text-start">Purpose</th>
+                        <th className="py-2.5 px-3 text-start">Name</th>
+                        <th className="py-2.5 px-3 text-start">Value</th>
+                        <th className="py-2.5 px-3 text-start">TTL</th>
+                        <th className="py-2.5 px-3 text-start">{tr("status")}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {loadingDomain ? (
+                        <TableSkeletonRows rows={5} cols={6} />
+                      ) : pagedDns.rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-slate-500 dark:text-slate-400">
+                            {tr("tableNoRecords")}
+                          </td>
+                        </tr>
+                      ) : (
+                        pagedDns.rows.map((rec) => (
+                          <tr key={rec.id}>
+                            <td className="py-3 px-3 font-mono font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                              {rec.type}
+                            </td>
+                            <td className="py-3 px-3 font-mono text-slate-500 dark:text-slate-400">
+                              {rec.purpose ?? "—"}
+                            </td>
+                            <td className="py-3 px-3 font-mono break-all">
+                              <span dir="ltr" className="inline-flex items-center gap-1">
+                                <span>{rec.name}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => copyValue(rec.name)}
+                                  className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 cursor-pointer"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 font-mono break-all max-w-xs">
+                              <span dir="ltr" className="inline-flex items-center gap-1">
+                                <span className="truncate max-w-[240px]" title={rec.value}>
+                                  {rec.value}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => copyValue(rec.value)}
+                                  className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 cursor-pointer"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 font-mono">{rec.ttl}</td>
+                            <td className="py-3 px-3">
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-mono ${
+                                  rec.verificationStatus === "verified"
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                    : rec.verificationStatus === "failed"
+                                      ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                      : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                }`}
+                              >
+                                {rec.verificationStatus}
+                              </span>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
+
+              <TablePaginationBar
+                meta={pagedDns.meta}
+                isFa={isFa}
+                lang={lang}
+                loading={loadingDomain}
+                onPageChange={setPage}
+              />
             </div>
-          )}
-        </div>
+          </>
+        )}
       </div>
     );
   }
@@ -565,97 +837,94 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
           )}
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
-          <div className="md:hidden space-y-3">
-            {accounts.map((acc) => (
-              <MobileDataCard key={acc.id}>
-                <div className="font-mono text-xs font-semibold" dir="ltr">
-                  {acc.email}
-                </div>
-                <MobileDataRow label={tr("displayName")}>
-                  <span>{acc.displayName ?? "—"}</span>
-                </MobileDataRow>
-                <MobileDataRow label={tr("acceptRepliesLabel")}>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleAcceptReplies(acc)}
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-medium cursor-pointer ${
-                      acc.acceptReplies
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                        : "bg-slate-500/15 text-slate-600 dark:text-slate-300"
-                    }`}
-                  >
-                    {acc.acceptReplies ? tr("acceptRepliesYes") : tr("acceptRepliesNo")}
-                  </button>
-                </MobileDataRow>
-                <div className="flex gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleStatus(acc)}
-                    className="px-2.5 py-1 rounded-lg text-xs bg-slate-200 dark:bg-slate-800 cursor-pointer"
-                  >
-                    {acc.status}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPasswordModalAccount(acc)}
-                    className="px-2.5 py-1 rounded-lg text-xs bg-slate-200 dark:bg-slate-800 cursor-pointer"
-                  >
-                    {tr("passwordShort")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteAccount(acc)}
-                    className="px-2.5 py-1 rounded-lg text-xs text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </MobileDataCard>
-            ))}
+        <TableActiveFiltersBar
+          filters={filters}
+          isFa={isFa}
+          lang={lang}
+          onRemove={removeFilter}
+          onClearAll={clearFilters}
+        />
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+          <div className="px-5 py-3.5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+            <h3 className="font-semibold text-sm flex items-center gap-2">
+              <Mail className="w-4 h-4 text-emerald-500" />
+              {tr("mailboxesList")}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setFilterOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                filterOpen
+                  ? "bg-emerald-600 text-white border-emerald-600"
+                  : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-emerald-500/40"
+              }`}
+            >
+              <Filter className="w-3.5 h-3.5" />
+              {tr("filter")}
+            </button>
           </div>
 
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-sm text-start">
-              <thead className="text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                <tr>
-                  <th className="py-2.5 text-start">{tr("email")}</th>
-                  <th className="py-2.5 text-start">{tr("displayName")}</th>
-                  <th className="py-2.5 text-start">{tr("quotaDaily")}</th>
-                  <th className="py-2.5 text-start">{tr("acceptRepliesLabel")}</th>
-                  <th className="py-2.5 text-start">{tr("status")}</th>
-                  <th className="py-2.5 text-end">{tr("actions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {loadingAccounts ? (
-                  <tr>
-                    <td colSpan={6} className="py-6 text-center">
-                      <ButtonSpinner className="w-5 h-5 mx-auto text-emerald-500" />
-                    </td>
-                  </tr>
-                ) : accounts.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-6 text-center text-xs text-slate-500">
-                      {tr("noMailboxesFound")}
-                    </td>
-                  </tr>
-                ) : (
-                  accounts.map((acc) => (
-                    <tr key={acc.id}>
-                      <td className="py-3 font-mono text-xs font-semibold" dir="ltr">
-                        {acc.email}
-                      </td>
-                      <td className="py-3 text-xs">{acc.displayName ?? "—"}</td>
-                      <td className="py-3 font-mono text-xs">
-                        {acc.quotaMb} MB / {acc.dailySendLimit} day
-                      </td>
-                      <td className="py-3">
+          <TableFilterBar
+            open={filterOpen}
+            fields={accountFilterFields}
+            isFa={isFa}
+            lang={lang}
+            loading={loadingAccounts}
+            onApply={applyFilter}
+          />
+
+          <div className="p-3.5 sm:p-5">
+            {/* Mobile Card View */}
+            <div className="md:hidden space-y-3">
+              {loadingAccounts ? (
+                <ListSkeletonRows rows={4} />
+              ) : pagedAccounts.rows.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  {tr("noMailboxesFound")}
+                </div>
+              ) : (
+                pagedAccounts.rows.map((acc) => {
+                  const statusBusy = busyAction === `status-${acc.id}`;
+                  const repliesBusy = busyAction === `replies-${acc.id}`;
+                  const deleteBusy = busyAction === `delete-${acc.id}`;
+                  return (
+                    <MobileDataCard key={acc.id}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold break-all" dir="ltr">
+                          {acc.email}
+                        </span>
                         <button
                           type="button"
-                          disabled={busyAction === `replies-${acc.id}`}
+                          disabled={statusBusy}
+                          onClick={() => handleToggleStatus(acc)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium shrink-0 cursor-pointer disabled:opacity-60 ${
+                            acc.status === "active"
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          {statusBusy && <ButtonSpinner className="w-3 h-3" />}
+                          {acc.status}
+                        </button>
+                      </div>
+
+                      <MobileDataRow label={tr("displayName")}>
+                        <span>{acc.displayName ?? "—"}</span>
+                      </MobileDataRow>
+
+                      <MobileDataRow label={tr("quotaDaily")}>
+                        <span className="font-mono" dir="ltr">
+                          {acc.quotaMb} MB / {acc.dailySendLimit} day
+                        </span>
+                      </MobileDataRow>
+
+                      <MobileDataRow label={tr("acceptRepliesLabel")}>
+                        <button
+                          type="button"
+                          disabled={repliesBusy}
                           onClick={() => handleToggleAcceptReplies(acc)}
-                          className={`px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer ${
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium cursor-pointer disabled:opacity-60 ${
                             acc.acceptReplies
                               ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                               : "bg-slate-500/15 text-slate-600 dark:text-slate-300"
@@ -663,48 +932,138 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
                         >
                           {acc.acceptReplies ? tr("acceptRepliesYes") : tr("acceptRepliesNo")}
                         </button>
-                      </td>
-                      <td className="py-3">
-                        <button
-                          type="button"
-                          disabled={busyAction === `status-${acc.id}`}
-                          onClick={() => handleToggleStatus(acc)}
-                          className={`px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer ${
-                            acc.status === "active"
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                          }`}
-                        >
-                          {acc.status}
-                        </button>
-                      </td>
-                      <td className="py-3 text-end space-x-2 rtl:space-x-reverse">
+                      </MobileDataRow>
+
+                      <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => {
                             setPasswordModalAccount(acc);
                             setModalPassword("");
                           }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-slate-200 dark:bg-slate-800 cursor-pointer"
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-200 dark:bg-slate-800 cursor-pointer"
                         >
                           <KeyRound className="w-3.5 h-3.5" />
                           {tr("passwordShort")}
                         </button>
                         <button
                           type="button"
-                          disabled={busyAction === `delete-${acc.id}`}
+                          disabled={deleteBusy}
                           onClick={() => handleDeleteAccount(acc)}
-                          className="inline-flex items-center p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                          className="inline-flex items-center justify-center p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer disabled:opacity-60"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          {deleteBusy ? <ButtonSpinner className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
                         </button>
+                      </div>
+                    </MobileDataCard>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Table View */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-sm text-start">
+                <thead className="text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2.5 px-3 text-start">{tr("email")}</th>
+                    <th className="py-2.5 px-3 text-start">{tr("displayName")}</th>
+                    <th className="py-2.5 px-3 text-start">{tr("quotaDaily")}</th>
+                    <th className="py-2.5 px-3 text-start">{tr("acceptRepliesLabel")}</th>
+                    <th className="py-2.5 px-3 text-start">{tr("status")}</th>
+                    <th className="py-2.5 px-3 text-end">{tr("actions")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {loadingAccounts ? (
+                    <TableSkeletonRows rows={5} cols={6} />
+                  ) : pagedAccounts.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                        {tr("noMailboxesFound")}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    pagedAccounts.rows.map((acc) => (
+                      <tr key={acc.id}>
+                        <td className="py-3 px-3 font-mono text-xs font-semibold">
+                          <span dir="ltr" className="inline-block">
+                            {acc.email}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-xs">{acc.displayName ?? "—"}</td>
+                        <td className="py-3 px-3 font-mono text-xs">
+                          <span dir="ltr" className="inline-block">
+                            {acc.quotaMb} MB / {acc.dailySendLimit} day
+                          </span>
+                        </td>
+                        <td className="py-3 px-3">
+                          <button
+                            type="button"
+                            disabled={busyAction === `replies-${acc.id}`}
+                            onClick={() => handleToggleAcceptReplies(acc)}
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer disabled:opacity-60 ${
+                              acc.acceptReplies
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                : "bg-slate-500/15 text-slate-600 dark:text-slate-300"
+                            }`}
+                          >
+                            {acc.acceptReplies ? tr("acceptRepliesYes") : tr("acceptRepliesNo")}
+                          </button>
+                        </td>
+                        <td className="py-3 px-3">
+                          <button
+                            type="button"
+                            disabled={busyAction === `status-${acc.id}`}
+                            onClick={() => handleToggleStatus(acc)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer disabled:opacity-60 ${
+                              acc.status === "active"
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                            }`}
+                          >
+                            {busyAction === `status-${acc.id}` && <ButtonSpinner className="w-3 h-3" />}
+                            {acc.status}
+                          </button>
+                        </td>
+                        <td className="py-3 px-3 text-end">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPasswordModalAccount(acc);
+                                setModalPassword("");
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-slate-200 dark:bg-slate-800 cursor-pointer"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              {tr("passwordShort")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyAction === `delete-${acc.id}`}
+                              onClick={() => handleDeleteAccount(acc)}
+                              className="inline-flex items-center p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
+
+          <TablePaginationBar
+            meta={pagedAccounts.meta}
+            isFa={isFa}
+            lang={lang}
+            loading={loadingAccounts}
+            onPageChange={setPage}
+          />
         </div>
 
         {passwordModalAccount && (
@@ -714,7 +1073,7 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
               className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4"
             >
               <div className="text-sm font-semibold">
-                {tr("passwordShort")} — <span className="font-mono">{passwordModalAccount.email}</span>
+                {tr("passwordShort")} — <span className="font-mono" dir="ltr">{passwordModalAccount.email}</span>
               </div>
               <input
                 type="password"
@@ -840,61 +1199,152 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
         </form>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">Server Mail Logs</h3>
-          <button
-            type="button"
-            onClick={() => loadLogs()}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-slate-200 dark:bg-slate-800 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh
-          </button>
+      <TableActiveFiltersBar
+        filters={filters}
+        isFa={isFa}
+        lang={lang}
+        onRemove={removeFilter}
+        onClearAll={clearFilters}
+      />
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800">
+          <h3 className="text-sm font-semibold flex items-center gap-2">
+            <Mail className="w-4 h-4 text-emerald-500" />
+            Server Mail Logs
+          </h3>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadLogs()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/40 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                filterOpen
+                  ? "bg-emerald-600 text-white border-emerald-600"
+                  : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-emerald-500/40"
+              }`}
+            >
+              <Filter className="w-3.5 h-3.5" />
+              {tr("filter")}
+            </button>
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-start">
-            <thead className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-              <tr>
-                <th className="py-2 text-start">From</th>
-                <th className="py-2 text-start">To</th>
-                <th className="py-2 text-start">Subject</th>
-                <th className="py-2 text-start">DKIM</th>
-                <th className="py-2 text-start">{tr("status")}</th>
-                <th className="py-2 text-start">SMTP Response</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {loadingLogs ? (
-                <tr>
-                  <td colSpan={6} className="py-6 text-center">
-                    <ButtonSpinner className="w-5 h-5 mx-auto text-emerald-500" />
-                  </td>
-                </tr>
-              ) : mailLogs.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-500">
-                    No server mail logs yet.
-                  </td>
-                </tr>
-              ) : (
-                mailLogs.map((log) => (
-                  <tr key={log.id}>
-                    <td className="py-2.5 font-mono" dir="ltr">{log.fromEmail}</td>
-                    <td className="py-2.5 font-mono" dir="ltr">{log.toEmail}</td>
-                    <td className="py-2.5">{log.subject}</td>
-                    <td className="py-2.5 font-mono">{log.dkimSigned ? "yes" : "no"}</td>
-                    <td className="py-2.5 font-mono">{log.status}</td>
-                    <td className="py-2.5 font-mono text-slate-500 max-w-xs truncate" title={log.smtpResponse ?? ""}>
+        <TableFilterBar
+          open={filterOpen}
+          fields={logFilterFields}
+          isFa={isFa}
+          lang={lang}
+          loading={loadingLogs}
+          onApply={applyFilter}
+        />
+
+        <div className="p-3.5 sm:p-5">
+          {/* Mobile Card View */}
+          <div className="md:hidden space-y-3">
+            {loadingLogs ? (
+              <ListSkeletonRows rows={4} />
+            ) : pagedLogs.rows.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                {tr("tableNoRecords")}
+              </div>
+            ) : (
+              pagedLogs.rows.map((log) => (
+                <MobileDataCard key={log.id}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold break-all" dir="ltr">
+                      {log.toEmail}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                      {log.status}
+                    </span>
+                  </div>
+                  <MobileDataRow label="From">
+                    <span className="font-mono text-xs break-all" dir="ltr">
+                      {log.fromEmail}
+                    </span>
+                  </MobileDataRow>
+                  <MobileDataRow label="Subject" stack>
+                    <span className="text-xs">{log.subject}</span>
+                  </MobileDataRow>
+                  <MobileDataRow label="DKIM">
+                    <span className="font-mono text-xs">{log.dkimSigned ? "yes" : "no"}</span>
+                  </MobileDataRow>
+                  <MobileDataRow label="SMTP Response" stack>
+                    <span className="font-mono text-[11px] text-slate-500 break-all" dir="ltr">
                       {log.smtpResponse ?? "—"}
+                    </span>
+                  </MobileDataRow>
+                </MobileDataCard>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-xs text-start">
+              <thead className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  <th className="py-2.5 px-3 text-start">From</th>
+                  <th className="py-2.5 px-3 text-start">To</th>
+                  <th className="py-2.5 px-3 text-start">Subject</th>
+                  <th className="py-2.5 px-3 text-start">DKIM</th>
+                  <th className="py-2.5 px-3 text-start">{tr("status")}</th>
+                  <th className="py-2.5 px-3 text-start">SMTP Response</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {loadingLogs ? (
+                  <TableSkeletonRows rows={5} cols={6} />
+                ) : pagedLogs.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-500 dark:text-slate-400">
+                      {tr("tableNoRecords")}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  pagedLogs.rows.map((log) => (
+                    <tr key={log.id}>
+                      <td className="py-3 px-3 font-mono">
+                        <span dir="ltr" className="inline-block">
+                          {log.fromEmail}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 font-mono">
+                        <span dir="ltr" className="inline-block">
+                          {log.toEmail}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3">{log.subject}</td>
+                      <td className="py-3 px-3 font-mono">{log.dkimSigned ? "yes" : "no"}</td>
+                      <td className="py-3 px-3 font-mono">{log.status}</td>
+                      <td className="py-3 px-3 font-mono text-slate-500 max-w-xs truncate" title={log.smtpResponse ?? ""}>
+                        <span dir="ltr" className="inline-block">
+                          {log.smtpResponse ?? "—"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
+
+        <TablePaginationBar
+          meta={pagedLogs.meta}
+          isFa={isFa}
+          lang={lang}
+          loading={loadingLogs}
+          onPageChange={setPage}
+        />
       </div>
     </div>
   );
