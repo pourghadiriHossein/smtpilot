@@ -3440,3 +3440,112 @@ async fn server_setup_async_ssl_job_and_status_polling() {
     }
     assert!(completed, "async SSL job did not reach succeeded state");
 }
+
+#[tokio::test]
+async fn media_cleanup_purges_soft_deleted_with_and_without_files() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let adapters = test_adapters();
+    let repos = Repositories::from_store(mem_store.clone());
+    let media_repo = repos.media.clone();
+    let storage = adapters.object_storage.clone();
+    let state = AppState::from_parts(repos, adapters);
+
+    let now = chrono::Utc::now();
+    let deleted_with_file_id = Uuid::new_v4();
+    let deleted_without_file_id = Uuid::new_v4();
+    let active_with_file_id = Uuid::new_v4();
+
+    storage
+        .write_local("smtpilot/cleanup/with-file.txt", b"stale bytes")
+        .await
+        .unwrap();
+    storage
+        .write_local("smtpilot/cleanup/active-file.txt", b"active bytes")
+        .await
+        .unwrap();
+
+    media_repo
+        .save(smtpilot_domain::Media {
+            id: deleted_with_file_id,
+            disk: "local".to_string(),
+            object_key: "smtpilot/cleanup/with-file.txt".to_string(),
+            original_name: "with-file.txt".to_string(),
+            extension: Some("txt".to_string()),
+            mime_type: "text/plain".to_string(),
+            size: 11,
+            checksum: "abc".to_string(),
+            meta: json!({}),
+            created_at: now,
+            updated_at: now,
+            deleted_at: Some(now),
+        })
+        .await
+        .unwrap();
+
+    media_repo
+        .save(smtpilot_domain::Media {
+            id: deleted_without_file_id,
+            disk: "local".to_string(),
+            object_key: "smtpilot/cleanup/missing-file.txt".to_string(),
+            original_name: "missing-file.txt".to_string(),
+            extension: Some("txt".to_string()),
+            mime_type: "text/plain".to_string(),
+            size: 0,
+            checksum: "def".to_string(),
+            meta: json!({}),
+            created_at: now,
+            updated_at: now,
+            deleted_at: Some(now),
+        })
+        .await
+        .unwrap();
+
+    media_repo
+        .save(smtpilot_domain::Media {
+            id: active_with_file_id,
+            disk: "local".to_string(),
+            object_key: "smtpilot/cleanup/active-file.txt".to_string(),
+            original_name: "active-file.txt".to_string(),
+            extension: Some("txt".to_string()),
+            mime_type: "text/plain".to_string(),
+            size: 12,
+            checksum: "ghi".to_string(),
+            meta: json!({}),
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+
+    let report = state
+        .media_cleanup
+        .purge_soft_deleted_media()
+        .await
+        .unwrap();
+    assert_eq!(report.scanned, 2);
+    assert_eq!(report.files_deleted, 1);
+    assert_eq!(report.records_hard_deleted, 2);
+    assert_eq!(report.errors, 0);
+
+    // Backing file for soft-deleted record was removed, DB soft-deleted list is empty
+    assert!(storage
+        .read_local("smtpilot/cleanup/with-file.txt")
+        .await
+        .is_err());
+    assert!(media_repo.list_soft_deleted().await.unwrap().is_empty());
+
+    // Active media record and its file remain untouched
+    assert!(media_repo
+        .find_by_id(active_with_file_id)
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        storage
+            .read_local("smtpilot/cleanup/active-file.txt")
+            .await
+            .unwrap(),
+        b"active bytes"
+    );
+}

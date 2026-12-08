@@ -1184,6 +1184,31 @@ impl MediaRepository for InMemoryStore {
         }
         Ok(false)
     }
+
+    async fn list_soft_deleted(&self) -> Result<Vec<Media>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<Media> = guard
+            .media
+            .values()
+            .filter(|m| m.deleted_at.is_some())
+            .cloned()
+            .collect();
+        items.sort_by_key(|m| m.deleted_at);
+        Ok(items)
+    }
+
+    async fn hard_delete(&self, id: Uuid) -> Result<bool, AppError> {
+        let mut guard = self.inner.write().await;
+        let is_soft_deleted = guard
+            .media
+            .get(&id)
+            .is_some_and(|m| m.deleted_at.is_some());
+        if is_soft_deleted {
+            guard.media.remove(&id);
+            return Ok(true);
+        }
+        Ok(false)
+    }
 }
 
 #[async_trait]

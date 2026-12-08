@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use smtpilot_application::{
     AuthService, DashboardService, InboundBounceService, IpPoolService, MailAccountService,
-    MailSendService, ManagedDomainService, RoleManagementService, SendingIpService,
-    ServerMailService, ServerService, SettingService, SuppressionService, UserManagementService,
-    WebhookService,
+    MailSendService, ManagedDomainService, MediaCleanupService, RoleManagementService,
+    SendingIpService, ServerMailService, ServerService, SettingService, SuppressionService,
+    UserManagementService, WebhookService,
 };
 use smtpilot_domain::{
     AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, BounceParser, CertbotManager,
@@ -130,6 +130,7 @@ pub struct AppState {
     pub roles_mgmt: Arc<RoleManagementService>,
     pub server: Arc<ServerService>,
     pub server_mail: Arc<ServerMailService>,
+    pub media_cleanup: Arc<MediaCleanupService>,
     pub setting_repo: Arc<dyn SettingRepository>,
     pub endpoint_registry: Arc<dyn EndpointRegistryRepository>,
     pub ags_bootstrap: Arc<dyn AgsBootstrapRepository>,
@@ -335,7 +336,7 @@ impl AppState {
             adapters.transport.clone(),
             adapters.object_storage.clone(),
             repos.servers.clone(),
-            repos.media,
+            repos.media.clone(),
         ));
         let server_mail = Arc::new(ServerMailService::new(
             repos.server_domains.clone(),
@@ -350,6 +351,10 @@ impl AppState {
             adapters.password_hasher.clone(),
             adapters.composer.clone(),
             adapters.transport.clone(),
+        ));
+        let media_cleanup = Arc::new(MediaCleanupService::new(
+            repos.media.clone(),
+            adapters.object_storage.clone(),
         ));
         let server = Arc::new(ServerService::new(
             repos.servers.clone(),
@@ -411,6 +416,7 @@ impl AppState {
             roles_mgmt,
             server,
             server_mail,
+            media_cleanup,
             setting_repo: repos.settings,
             endpoint_registry: repos.endpoint_registry,
             ags_bootstrap: repos.ags_bootstrap,

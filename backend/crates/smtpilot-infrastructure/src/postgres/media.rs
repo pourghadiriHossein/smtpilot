@@ -104,4 +104,36 @@ impl MediaRepository for PgStore {
 
         Ok(res.rows_affected() > 0)
     }
+
+    async fn list_soft_deleted(&self) -> Result<Vec<Media>, AppError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT id, disk, object_key, original_name, extension, mime_type, size, checksum,
+                   meta, created_at, updated_at, deleted_at
+            FROM media
+            WHERE deleted_at IS NOT NULL
+            ORDER BY deleted_at ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db_error)?;
+
+        Ok(rows.iter().map(row_to_media).collect())
+    }
+
+    async fn hard_delete(&self, id: Uuid) -> Result<bool, AppError> {
+        let res = sqlx::query(
+            r#"
+            DELETE FROM media
+            WHERE id = $1 AND deleted_at IS NOT NULL
+            "#,
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_error)?;
+
+        Ok(res.rows_affected() > 0)
+    }
 }

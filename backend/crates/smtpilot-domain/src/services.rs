@@ -259,6 +259,8 @@ pub trait ObjectStorage: Send + Sync {
     async fn test_s3_connection(&self, input: &S3ConnectionTestInput) -> Result<(), AppError>;
     async fn write_local(&self, key: &str, data: &[u8]) -> Result<(), AppError>;
     async fn read_local(&self, key: &str) -> Result<Vec<u8>, AppError>;
+    async fn delete_local(&self, key: &str) -> Result<bool, AppError>;
+    async fn delete_object(&self, key: &str) -> Result<bool, AppError>;
 }
 
 #[async_trait]

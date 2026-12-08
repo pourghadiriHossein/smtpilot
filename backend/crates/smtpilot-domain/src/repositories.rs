@@ -245,6 +245,8 @@ pub trait MediaRepository: Send + Sync {
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Media>, AppError>;
     async fn save(&self, media: Media) -> Result<Media, AppError>;
     async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError>;
+    async fn list_soft_deleted(&self) -> Result<Vec<Media>, AppError>;
+    async fn hard_delete(&self, id: Uuid) -> Result<bool, AppError>;
 }
 
 #[async_trait]

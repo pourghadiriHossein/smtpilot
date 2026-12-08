@@ -153,44 +153,8 @@ impl ObjectStorage for S3ObjectStorage {
             ));
         }
 
-        let (scheme, host, base_path) = parse_endpoint(&cfg.endpoint)?;
-        let (url_host, canonical_uri) =
-            build_host_and_uri(&host, &base_path, &cfg.bucket, "", cfg.force_path_style);
-        let target_url = format!("{scheme}://{url_host}{canonical_uri}");
-
-        let now = Utc::now();
-        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-        let date_stamp = now.format("%Y%m%d").to_string();
-        let payload_hash = sha256_hex(&[]);
-        let scope = format!("{date_stamp}/{}/s3/aws4_request", cfg.region);
-        let canonical_headers = format!(
-            "host:{url_host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
-        );
-        let signed_headers = "host;x-amz-content-sha256;x-amz-date";
-        let canonical_request = format!(
-            "HEAD\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
-        );
-        let string_to_sign = format!(
-            "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
-            sha256_hex(canonical_request.as_bytes())
-        );
-        let signing_key = derive_signing_key(&cfg.secret_key, &date_stamp, &cfg.region, "s3");
-        let signature = hex_encode(&hmac_sha256(&signing_key, string_to_sign.as_bytes()));
-        let authorization = format!(
-            "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
-            cfg.access_key
-        );
-
-        let resp = self
-            .client
-            .head(&target_url)
-            .header("Host", &url_host)
-            .header("x-amz-content-sha256", &payload_hash)
-            .header("x-amz-date", &amz_date)
-            .header("Authorization", authorization)
-            .send()
-            .await
-            .map_err(|e| AppError::validation_single("s3", format!("S3 connection failed: {e}")))?;
+        let resp = send_signed_empty_s3_request(&self.client, &cfg, reqwest::Method::HEAD, "")
+            .await?;
 
         if resp.status().is_success() {
             Ok(())
@@ -220,6 +184,108 @@ impl ObjectStorage for S3ObjectStorage {
             .await
             .map_err(|_| AppError::NotFound("Media".to_string()))
     }
+
+    async fn delete_local(&self, key: &str) -> Result<bool, AppError> {
+        let path = resolve_local_media_path(key)?;
+        let exists = tokio::fs::try_exists(&path)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to inspect local media: {e}")))?;
+        if !exists {
+            return Ok(false);
+        }
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(AppError::Internal(format!(
+                "Failed to remove local media: {err}"
+            ))),
+        }
+    }
+
+    async fn delete_object(&self, key: &str) -> Result<bool, AppError> {
+        let cfg = self.load_config().await;
+        if !cfg.is_valid() {
+            return Ok(false);
+        }
+        let clean_key = key.trim_start_matches('/');
+        if clean_key.is_empty() {
+            return Ok(false);
+        }
+        let head_resp =
+            send_signed_empty_s3_request(&self.client, &cfg, reqwest::Method::HEAD, clean_key)
+                .await?;
+        if head_resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        if !head_resp.status().is_success() {
+            return Err(AppError::Internal(format!(
+                "S3 HEAD for '{}' returned HTTP {}.",
+                clean_key,
+                head_resp.status()
+            )));
+        }
+
+        let del_resp =
+            send_signed_empty_s3_request(&self.client, &cfg, reqwest::Method::DELETE, clean_key)
+                .await?;
+        if del_resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        if !del_resp.status().is_success() {
+            return Err(AppError::Internal(format!(
+                "S3 DELETE for '{}' returned HTTP {}.",
+                clean_key,
+                del_resp.status()
+            )));
+        }
+        Ok(true)
+    }
+}
+
+async fn send_signed_empty_s3_request(
+    client: &reqwest::Client,
+    cfg: &S3Config,
+    method: reqwest::Method,
+    key: &str,
+) -> Result<reqwest::Response, AppError> {
+    let (scheme, host, base_path) = parse_endpoint(&cfg.endpoint)?;
+    let (url_host, canonical_uri) =
+        build_host_and_uri(&host, &base_path, &cfg.bucket, key, cfg.force_path_style);
+    let target_url = format!("{scheme}://{url_host}{canonical_uri}");
+
+    let now = Utc::now();
+    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+    let date_stamp = now.format("%Y%m%d").to_string();
+    let payload_hash = sha256_hex(&[]);
+    let scope = format!("{date_stamp}/{}/s3/aws4_request", cfg.region);
+    let canonical_headers = format!(
+        "host:{url_host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+    );
+    let signed_headers = "host;x-amz-content-sha256;x-amz-date";
+    let method_str = method.as_str();
+    let canonical_request = format!(
+        "{method_str}\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    );
+    let string_to_sign = format!(
+        "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+        sha256_hex(canonical_request.as_bytes())
+    );
+    let signing_key = derive_signing_key(&cfg.secret_key, &date_stamp, &cfg.region, "s3");
+    let signature = hex_encode(&hmac_sha256(&signing_key, string_to_sign.as_bytes()));
+    let authorization = format!(
+        "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
+        cfg.access_key
+    );
+
+    client
+        .request(method, &target_url)
+        .header("Host", &url_host)
+        .header("x-amz-content-sha256", &payload_hash)
+        .header("x-amz-date", &amz_date)
+        .header("Authorization", authorization)
+        .send()
+        .await
+        .map_err(|e| AppError::validation_single("s3", format!("S3 request failed: {e}")))
 }
 
 fn resolve_local_media_path(key: &str) -> Result<PathBuf, AppError> {
@@ -280,6 +346,15 @@ impl ObjectStorage for NoopObjectStorage {
             .get(key)
             .cloned()
             .ok_or_else(|| AppError::NotFound("Media".to_string()))
+    }
+
+    async fn delete_local(&self, key: &str) -> Result<bool, AppError> {
+        let mut guard = self.local_files.lock().unwrap();
+        Ok(guard.remove(key).is_some())
+    }
+
+    async fn delete_object(&self, _key: &str) -> Result<bool, AppError> {
+        Ok(false)
     }
 }
 

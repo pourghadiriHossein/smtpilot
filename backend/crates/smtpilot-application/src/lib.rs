@@ -7,6 +7,7 @@ pub mod ip_service;
 pub mod mail_account_service;
 pub mod mail_send_service;
 pub mod managed_domain_service;
+pub mod media_cleanup_service;
 pub mod server_mail_service;
 pub mod server_service;
 pub mod setting_service;
@@ -26,6 +27,7 @@ pub use managed_domain_service::{
     DnsRecordListFilter, ManagedDomainListFilter, ManagedDomainService, MediaUploadResult,
     ResolvedMedia, SwitchToDomainResult, VerifyDomainDnsResult,
 };
+pub use media_cleanup_service::{MediaCleanupReport, MediaCleanupService};
 pub use server_mail_service::{
     ServerMailSendResult, ServerMailService, VerifyServerDomainDnsResult,
 };

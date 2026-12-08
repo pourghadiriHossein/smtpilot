@@ -76,6 +76,42 @@ async fn main() {
         }
     });
 
+    let media_cleanup_state = state.clone();
+    let media_cleanup_interval_secs: u64 = std::env::var("MEDIA_CLEANUP_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(86_400);
+
+    tokio::spawn(async move {
+        let mut ticker =
+            tokio::time::interval(std::time::Duration::from_secs(media_cleanup_interval_secs));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            match media_cleanup_state
+                .media_cleanup
+                .purge_soft_deleted_media()
+                .await
+            {
+                Ok(report) => {
+                    if report.scanned > 0 || report.errors > 0 {
+                        tracing::info!(
+                            scanned = report.scanned,
+                            files_deleted = report.files_deleted,
+                            records_hard_deleted = report.records_hard_deleted,
+                            errors = report.errors,
+                            "Completed 24h soft-deleted media cleanup pass"
+                        );
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Soft-deleted media cleanup pass failed");
+                }
+            }
+        }
+    });
+
     let host = std::env::var("HTTP_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
     let port = std::env::var("HTTP_PORT").unwrap_or_else(|_| "1234".to_string());
     let addr = format!("{}:{}", host, port);

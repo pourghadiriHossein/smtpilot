@@ -57,6 +57,9 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **24-Hour Soft-Deleted Media Cleanup Background Service (`MediaCleanupService`) (2026-12-08)**:
+  - Extended `MediaRepository` (`list_soft_deleted`, `hard_delete` in `PgStore` & `InMemoryStore`) and `ObjectStorage` (`delete_local`, `delete_object` in `S3ObjectStorage` & `NoopObjectStorage`, reusing `send_signed_empty_s3_request` for SigV4 `HEAD`/`DELETE`).
+  - Added `MediaCleanupService::purge_soft_deleted_media` (`smtpilot-application/src/media_cleanup_service.rs`) wired into `AppState::media_cleanup` (`state.rs`) and spawned on a 24-hour background interval (`MEDIA_CLEANUP_INTERVAL_SECS`, default `86400`) in `smtpilot-api/src/main.rs`: checks whether each soft-deleted `media` row's file exists on `local` disk or `s3`, deletes the file if present, and hard-deletes the DB record (or preserves the row on storage errors for retry). Verified by `media_cleanup_purges_soft_deleted_with_and_without_files`.
 - **Signed Temporary Password Reset Link Flow (`forgot-password` / `/reset-password`) (2026-12-08)**:
   - Upgraded `AuthService::issue_email_otp` & `AuthService::reset_password` (`auth_service.rs`, `ResetPasswordDto` in `dtos.rs`) to emit HMAC-SHA256 signed, 10-minute reset URLs (`/reset-password?email=...&code=...&exp=...&sig=...`) and validate `exp` + `sig` alongside the single-use `Code` record (`422` on expired or tampered link).
   - Updated `forgot_password` bilingual templates in `backend/registries/email_templates.json` and `email_templates.rs` to send a link-only email (CTA button + clickable/copyable fallback URL in the active language, without a standalone 6-digit code box).
