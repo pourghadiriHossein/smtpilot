@@ -164,7 +164,7 @@ export default function App() {
         onCompleted={() => {
           api
             .me()
-            .then((u) => setUser(u))
+            .then((res) => setUser(res.user))
             .catch(() => {});
           navigate("/admin", { replace: true });
         }}
