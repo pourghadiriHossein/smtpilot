@@ -1200,8 +1200,8 @@
     "fa": "ارسال کد تایید ۱۰ دقیقه‌ای"
   },
   "resendOtpIn": {
-    "en": "Resend in {time}",
-    "fa": "ارسال مجدد تا {time}"
+    "en": "Resend in {{time}}",
+    "fa": "ارسال مجدد تا {{time}}"
   },
   "verifyEmailCodeBtn": {
     "en": "Verify Email & Activate",
