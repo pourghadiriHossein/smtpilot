@@ -16,6 +16,8 @@ struct LocalizedTemplate {
     code_label: String,
     expiry_text: String,
     cta_label: String,
+    #[serde(default)]
+    fallback_link_label: String,
     security_note: String,
     footer_note: String,
 }
@@ -112,16 +114,61 @@ pub fn render_otp_email(
     let safe_security = escape_html(&tpl.security_note);
     let safe_footer = escape_html(&tpl.footer_note);
 
+    let is_link_only_reset = purpose == CodePurpose::ResetPassword && action_url.is_some();
+
+    let code_box_html = if is_link_only_reset {
+        String::new()
+    } else {
+        format!(
+            r#"<tr>
+            <td style="padding:0 28px 20px 28px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#ecfdf5;border:1px dashed #10b981;border-radius:14px;">
+                <tr>
+                  <td align="center" style="padding:20px 16px;">
+                    <div style="font-size:12px;font-weight:700;color:#047857;margin-bottom:8px;">{safe_code_label}</div>
+                    <div dir="ltr" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:8px;color:#064e3b;line-height:1.2;">{safe_code}</div>
+                    <div style="margin-top:10px;font-size:12px;color:#065f46;font-weight:600;">{safe_expiry}</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>"#
+        )
+    };
+
     let cta_html = match (action_url, tpl.cta_label.trim().is_empty()) {
         (Some(url), false) => {
             let safe_url = escape_html(url);
             let safe_cta = escape_html(&tpl.cta_label);
+            let safe_fallback_label = escape_html(&tpl.fallback_link_label);
+            let expiry_badge = if is_link_only_reset {
+                format!(
+                    r#"<div style="margin-top:12px;font-size:12px;color:#065f46;font-weight:600;">{safe_expiry}</div>"#
+                )
+            } else {
+                String::new()
+            };
+            let fallback_box = if safe_fallback_label.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r#"<tr>
+            <td style="padding:0 28px 20px 28px;text-align:{align};">
+              <div style="padding:14px;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+                <div style="font-size:12px;color:#475569;margin-bottom:6px;line-height:1.6;">{safe_fallback_label}</div>
+                <a href="{safe_url}" target="_blank" rel="noopener noreferrer" dir="ltr" style="display:block;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:11px;line-height:1.6;color:#059669;word-break:break-all;text-decoration:underline;text-align:left;">{safe_url}</a>
+              </div>
+            </td>
+          </tr>"#
+                )
+            };
             format!(
                 r#"<tr>
-                  <td align="center" style="padding: 8px 0 24px 0;">
+                  <td align="center" style="padding: 8px 28px 22px 28px;">
                     <a href="{safe_url}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#059669;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 28px;border-radius:10px;">{safe_cta}</a>
+                    {expiry_badge}
                   </td>
-                </tr>"#
+                </tr>{fallback_box}"#
             )
         }
         _ => String::new(),
@@ -159,19 +206,7 @@ pub fn render_otp_email(
               <p style="margin:0 0 20px 0;font-size:14px;line-height:1.8;color:#475569;">{safe_intro}</p>
             </td>
           </tr>
-          <tr>
-            <td style="padding:0 28px 20px 28px;">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#ecfdf5;border:1px dashed #10b981;border-radius:14px;">
-                <tr>
-                  <td align="center" style="padding:20px 16px;">
-                    <div style="font-size:12px;font-weight:700;color:#047857;margin-bottom:8px;">{safe_code_label}</div>
-                    <div dir="ltr" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:8px;color:#064e3b;line-height:1.2;">{safe_code}</div>
-                    <div style="margin-top:10px;font-size:12px;color:#065f46;font-weight:600;">{safe_expiry}</div>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
+          {code_box_html}
           {cta_html}
           <tr>
             <td style="padding:0 28px 24px 28px;text-align:{align};">
@@ -193,6 +228,18 @@ pub fn render_otp_email(
     );
 
     let text = match action_url {
+        Some(url) if is_link_only_reset && !tpl.cta_label.trim().is_empty() => format!(
+            "{}\n\n{}\n\n{}\n\n{}: {}\n{}\n\n{}\n— {} ({})",
+            tpl.title,
+            tpl.intro,
+            expiry_line,
+            tpl.cta_label,
+            url,
+            tpl.fallback_link_label,
+            tpl.security_note,
+            tpl.footer_note,
+            domain
+        ),
         Some(url) if !tpl.cta_label.trim().is_empty() => format!(
             "{}\n\n{}\n\n{}: {}\n{}\n\n{}: {}\n\n{}\n— {} ({})",
             tpl.title,
@@ -256,15 +303,16 @@ mod tests {
             "servesupport.top",
             "884422",
             10,
-            Some("https://servesupport.top/reset-password?email=a@b.com"),
+            Some("https://servesupport.top/reset-password?email=a%40b.com&code=884422&exp=1900000000&sig=abc"),
         );
         assert!(out.html.contains(r#"dir="ltr""#));
         assert!(out.html.contains(r#"lang="en""#));
-        assert!(out.html.contains("884422"));
         assert!(out.html.contains("Reset Password"));
+        assert!(out.html.contains("If the button above does not open"));
         assert!(out
             .html
-            .contains("https://servesupport.top/reset-password?email=a@b.com"));
-        assert!(out.text.contains("884422"));
+            .contains("https://servesupport.top/reset-password?email=a%40b.com&amp;code=884422&amp;exp=1900000000&amp;sig=abc"));
+        assert!(!out.html.contains("Password reset code"));
+        assert!(!out.text.contains("Password reset code"));
     }
 }

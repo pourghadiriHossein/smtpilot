@@ -1,8 +1,10 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   KeyRound,
@@ -32,11 +34,26 @@ interface AuthPageProps {
   initialMode?: "auth" | "forgot" | "reset";
   initialResetEmail?: string;
   initialResetCode?: string;
+  initialResetExp?: string;
+  initialResetSig?: string;
   onAuthenticated: (user: AuthUser, isNewUser: boolean) => void;
   onBackHome: () => void;
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function computeRemainingSeconds(expUnixSeconds: string): number {
+  const parsed = Number(expUnixSeconds);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return Math.max(0, Math.ceil(parsed - Date.now() / 1000));
+}
+
+function formatCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
 
 export function AuthPage({
   lang,
@@ -47,6 +64,8 @@ export function AuthPage({
   initialMode = "auth",
   initialResetEmail = "",
   initialResetCode = "",
+  initialResetExp = "",
+  initialResetSig = "",
   onAuthenticated,
   onBackHome
 }: AuthPageProps) {
@@ -62,13 +81,46 @@ export function AuthPage({
 
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotSentTo, setForgotSentTo] = useState<string | null>(null);
-  const [forgotDebugCode, setForgotDebugCode] = useState<string | null>(null);
 
   const [resetEmail, setResetEmail] = useState(initialResetEmail);
   const [resetCode, setResetCode] = useState(initialResetCode);
+  const [resetExp, setResetExp] = useState(initialResetExp);
+  const [resetSig, setResetSig] = useState(initialResetSig);
+  const [resetRemainingSec, setResetRemainingSec] = useState<number>(() =>
+    computeRemainingSeconds(initialResetExp)
+  );
   const [resetNewPassword, setResetNewPassword] = useState("");
   const [resetConfirmPassword, setResetConfirmPassword] = useState("");
   const [resetSuccess, setResetSuccess] = useState(false);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
+  useEffect(() => {
+    setResetEmail(initialResetEmail);
+    setResetCode(initialResetCode);
+    setResetExp(initialResetExp);
+    setResetSig(initialResetSig);
+    setResetRemainingSec(computeRemainingSeconds(initialResetExp));
+  }, [initialResetEmail, initialResetCode, initialResetExp, initialResetSig]);
+
+  useEffect(() => {
+    if (mode !== "reset" || !resetExp) return;
+    setResetRemainingSec(computeRemainingSeconds(resetExp));
+    const timer = window.setInterval(() => {
+      setResetRemainingSec(computeRemainingSeconds(resetExp));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [mode, resetExp]);
+
+  const hasValidResetParams = Boolean(
+    EMAIL_REGEX.test(resetEmail.trim()) &&
+      resetCode.trim() &&
+      resetExp.trim() &&
+      resetSig.trim() &&
+      resetRemainingSec > 0
+  );
 
   const BackArrow = lang === "fa" ? ArrowRight : ArrowLeft;
 
@@ -115,9 +167,6 @@ export function AuthPage({
     try {
       const res = await api.forgotPassword(trimmedEmail);
       setForgotSentTo(res.email);
-      setForgotDebugCode(res.debugCode ?? null);
-      setResetEmail(res.email);
-      if (res.debugCode) setResetCode(res.debugCode);
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -131,12 +180,17 @@ export function AuthPage({
     setResetSuccess(false);
 
     const trimmedEmail = resetEmail.trim();
-    if (!EMAIL_REGEX.test(trimmedEmail)) {
-      setErrorMsg(t.auth.invalidEmail);
+    const parsedExp = Number(resetExp);
+    if (!EMAIL_REGEX.test(trimmedEmail) || !resetCode.trim() || !resetSig.trim() || !Number.isFinite(parsedExp)) {
+      setErrorMsg(tr("resetLinkExpiredOrInvalid"));
       return;
     }
-    if (resetNewPassword.length < 6) {
-      setErrorMsg(t.auth.shortPassword);
+    if (resetRemainingSec <= 0) {
+      setErrorMsg(tr("resetLinkExpiredOrInvalid"));
+      return;
+    }
+    if (resetNewPassword.length < 8) {
+      setErrorMsg(tr("passwordMin8Chars"));
       return;
     }
     if (resetNewPassword !== resetConfirmPassword) {
@@ -149,11 +203,12 @@ export function AuthPage({
       await api.resetPassword({
         email: trimmedEmail,
         code: resetCode.trim(),
+        exp: parsedExp,
+        sig: resetSig.trim(),
         newPassword: resetNewPassword,
         confirmPassword: resetConfirmPassword
       });
       setResetSuccess(true);
-      setResetCode("");
       setResetNewPassword("");
       setResetConfirmPassword("");
     } catch (err) {
@@ -309,7 +364,7 @@ export function AuthPage({
                   {t.auth.forgotSubtitle}
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {tr("otpCooldownNotice")}
+                  {tr("forgotLinkCooldownNotice")}
                 </p>
               </div>
 
@@ -320,26 +375,18 @@ export function AuthPage({
               )}
 
               {forgotSentTo && (
-                <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-200 space-y-2">
+                <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-200 space-y-1.5">
                   <div className="flex items-start gap-2.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                     <span>
                       {t.auth.forgotSentPrefix}
-                      <strong className="font-mono">{forgotSentTo}</strong>
-                      {forgotDebugCode ? ` (dev: ${forgotDebugCode})` : ""}
+                      <strong className="font-mono" dir="ltr"> {forgotSentTo} </strong>
                       {t.auth.forgotSentSuffix}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErrorMsg(null);
-                      setMode("reset");
-                    }}
-                    className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    {tr("openResetPageBtn")}
-                  </button>
+                  <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/90 ps-6">
+                    {tr("forgotLinkCheckInboxHint")}
+                  </p>
                 </div>
               )}
 
@@ -357,6 +404,7 @@ export function AuthPage({
                       onChange={(e) => setForgotEmail(e.target.value)}
                       placeholder={t.auth.emailPlaceholder}
                       className="w-full ps-10 pe-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500 text-sm transition"
+                      dir="ltr"
                     />
                   </div>
                 </div>
@@ -371,7 +419,7 @@ export function AuthPage({
                 </button>
               </form>
 
-              <div className="pt-2 flex items-center justify-between text-xs">
+              <div className="pt-2 flex items-center justify-center text-xs">
                 <button
                   type="button"
                   onClick={() => {
@@ -383,16 +431,6 @@ export function AuthPage({
                 >
                   {t.auth.backToLogin}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setMode("reset");
-                  }}
-                  className="font-medium text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
-                >
-                  {tr("resetPasswordTitle")}
-                </button>
               </div>
             </>
           ) : (
@@ -403,9 +441,40 @@ export function AuthPage({
                 </div>
                 <h1 className="text-2xl font-bold">{tr("resetPasswordTitle")}</h1>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  {tr("resetPasswordSubtitle")}
+                  {tr("resetPasswordLinkSubtitle")}
                 </p>
               </div>
+
+              {!resetSuccess && (
+                hasValidResetParams ? (
+                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <Clock className="w-4 h-4 shrink-0" />
+                      {tr("resetLinkCountdown", { time: formatCountdown(resetRemainingSec) })}
+                    </span>
+                    <span className="font-mono font-bold tabular-nums" dir="ltr">
+                      {formatCountdown(resetRemainingSec)}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 space-y-2.5">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{tr("resetLinkExpiredOrInvalid")}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg(null);
+                        setMode("forgot");
+                      }}
+                      className="w-full py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {tr("requestNewResetLinkBtn")}
+                    </button>
+                  </div>
+                )
+              )}
 
               {errorMsg && (
                 <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-300">
@@ -420,70 +489,51 @@ export function AuthPage({
                 </div>
               )}
 
-              <form onSubmit={handleResetSubmit} className="space-y-3.5">
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {t.auth.emailLabel}
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={resetEmail}
-                    onChange={(e) => setResetEmail(e.target.value)}
-                    placeholder={t.auth.emailPlaceholder}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500 text-sm"
-                    dir="ltr"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {tr("otpCodeLabel")}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={resetCode}
-                    onChange={(e) => setResetCode(e.target.value)}
-                    placeholder={tr("otpCodePlaceholder")}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500 text-sm font-mono tracking-widest"
-                    dir="ltr"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {tr("newPassword")}
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    value={resetNewPassword}
-                    onChange={(e) => setResetNewPassword(e.target.value)}
-                    placeholder={tr("atLeast6Chars")}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500 text-sm"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {tr("confirmPasswordLabel")}
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    value={resetConfirmPassword}
-                    onChange={(e) => setResetConfirmPassword(e.target.value)}
-                    placeholder={tr("confirmPasswordLabel")}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500 text-sm"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold text-sm shadow-md shadow-emerald-600/20 transition cursor-pointer inline-flex items-center justify-center gap-2"
-                >
-                  {loading && <ButtonSpinner className="w-4 h-4" />}
-                  <span>{tr("resetPasswordSubmit")}</span>
-                </button>
-              </form>
+              {!resetSuccess && hasValidResetParams && (
+                <form onSubmit={handleResetSubmit} className="space-y-3.5">
+                  <input type="hidden" name="email" value={resetEmail} />
+                  <input type="hidden" name="code" value={resetCode} />
+                  <input type="hidden" name="exp" value={resetExp} />
+                  <input type="hidden" name="sig" value={resetSig} />
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      {tr("newPassword")}
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={resetNewPassword}
+                      onChange={(e) => setResetNewPassword(e.target.value)}
+                      placeholder={tr("passwordMin8Chars")}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      {tr("confirmPasswordLabel")}
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={resetConfirmPassword}
+                      onChange={(e) => setResetConfirmPassword(e.target.value)}
+                      placeholder={tr("confirmPasswordLabel")}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold text-sm shadow-md shadow-emerald-600/20 transition cursor-pointer inline-flex items-center justify-center gap-2"
+                  >
+                    {loading && <ButtonSpinner className="w-4 h-4" />}
+                    <span>{tr("resetPasswordSubmit")}</span>
+                  </button>
+                </form>
+              )}
 
               <div className="pt-2 text-center">
                 <button

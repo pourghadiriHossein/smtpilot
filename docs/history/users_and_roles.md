@@ -57,3 +57,12 @@
 - **تغییرات:**
   - افزودن اندپوینت‌های `PATCH /api/v1/auth/me` و `POST /api/v1/auth/change-password` با `need_authentication = true` و `need_authorization = false` در `controllers/auth.rs` و پیاده‌سازی `update_profile` و `change_own_password` در `AuthService`.
   - افزودن منوی بازشونده **تنظیمات -> پروفایل** در `UserDashboard.tsx` با فرم ویرایش پروفایل (`PatchField<T>` جزئی) و فرم تغییر رمز عبور.
+
+---
+
+## 📅 2026-12-08 — لینک موقت ۱۰ دقیقه‌ای امضاشده برای بازیابی رمز عبور (`/reset-password`)
+- **درخواست:** حذف وارد کردن دستی کد ۶ رقمی در بازیابی رمز عبور، ارسال ایمیل دوزبانه (فارسی/انگلیسی) حاوی دکمه و لینک بازگشتی با پارامتر `code` و امضای موقت ۱۰ دقیقه‌ای، و نمایش فرم رمز عبور جدید همراه با فیلدهای مخفی (`hidden`) و شمارشگر معکوس اعتبار لینک.
+- **تغییرات:**
+  - افزودن `exp` و `sig` (HMAC-SHA256) به `ResetPasswordDto` و `AuthService::issue_email_otp` / `AuthService::reset_password` در `auth_service.rs`.
+  - به‌روزرسانی `backend/registries/email_templates.json` و `email_templates.rs` برای ارسال ایمیل دوزبانه مبتنی بر لینک (بدون باکس کد ۶ رقمی).
+  - به‌روزرسانی `App.tsx`، `services/api.ts`، `messages.json` و `AuthPage.tsx` برای حذف دکمه ورود کد از فرم فراموشی رمز، استفاده از `<input type="hidden">` برای پارامترهای لینک و نمایش Count Down زنده زمان باقی‌مانده لینک.

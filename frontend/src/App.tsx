@@ -183,6 +183,8 @@ export default function App() {
         initialMode={route.kind === "reset" ? "reset" : "auth"}
         initialResetEmail={params.get("email") ?? undefined}
         initialResetCode={params.get("code") ?? undefined}
+        initialResetExp={params.get("exp") ?? undefined}
+        initialResetSig={params.get("sig") ?? undefined}
         onAuthenticated={handleAuthenticated}
         onBackHome={() => navigate("/")}
       />

@@ -1338,5 +1338,33 @@
   "localPartLabel": {
     "en": "Username (Local Part)",
     "fa": "نام کاربری ایمیل"
+  },
+  "forgotLinkCooldownNotice": {
+    "en": "Each reset link is valid for 10 minutes. You can request a new link once the current 10-minute window expires.",
+    "fa": "هر لینک بازیابی به مدت ۱۰ دقیقه اعتبار دارد. تا پایان اعتبار لینک فعلی امکان ارسال لینک جدید وجود ندارد."
+  },
+  "forgotLinkCheckInboxHint": {
+    "en": "Open your inbox and click the reset link in that email to choose a new password.",
+    "fa": "وارد ایمیل خود شوید و روی لینک بازیابی داخل ایمیل کلیک کنید تا صفحه تعیین رمز عبور جدید باز شود."
+  },
+  "resetPasswordLinkSubtitle": {
+    "en": "Choose a strong new password (at least 8 characters) before this temporary link expires.",
+    "fa": "رمز عبور جدید و تکرار آن (حداقل ۸ کاراکتر) را پیش از پایان اعتبار این لینک وارد کنید."
+  },
+  "resetLinkCountdown": {
+    "en": "Remaining validity for this reset link: {{time}}",
+    "fa": "زمان باقی‌مانده برای تغییر رمز با این لینک: {{time}}"
+  },
+  "resetLinkExpiredOrInvalid": {
+    "en": "This password reset link is invalid or has expired. Please request a new reset link.",
+    "fa": "این لینک بازیابی نامعتبر است یا مهلت ۱۰ دقیقه‌ای آن به پایان رسیده است. لطفاً لینک جدیدی درخواست کنید."
+  },
+  "requestNewResetLinkBtn": {
+    "en": "Request New Reset Link",
+    "fa": "درخواست لینک بازیابی جدید"
+  },
+  "passwordMin8Chars": {
+    "en": "At least 8 characters",
+    "fa": "حداقل ۸ کاراکتر"
   }
 }

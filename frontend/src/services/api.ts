@@ -171,6 +171,8 @@ export const api = {
   resetPassword: (payload: {
     email: string;
     code: string;
+    exp?: number;
+    sig?: string;
     newPassword: string;
     confirmPassword: string;
   }) =>

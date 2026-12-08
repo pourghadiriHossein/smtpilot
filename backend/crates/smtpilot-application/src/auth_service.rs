@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use smtpilot_domain::{
@@ -300,13 +301,26 @@ impl AuthService {
             .and_then(|s| s.ipv4.as_deref())
             .unwrap_or("127.0.0.1")
             .to_string();
+        let rendered_action_url = match (purpose, reset_link) {
+            (CodePurpose::ResetPassword, Some(base_url)) => {
+                let exp = expires_at.timestamp();
+                let sig = compute_reset_link_sig(&email, &value, exp);
+                let encoded_email = percent_encode_query_value(&email);
+                let sep = if base_url.contains('?') { '&' } else { '?' };
+                Some(format!(
+                    "{base_url}{sep}email={encoded_email}&code={value}&exp={exp}&sig={sig}"
+                ))
+            }
+            (_, other) => other.map(str::to_string),
+        };
+
         let rendered = crate::email_templates::render_otp_email(
             purpose,
             language,
             domain,
             &value,
             expiry_mins,
-            reset_link,
+            rendered_action_url.as_deref(),
         );
         let subject = rendered.subject;
         let html_body = rendered.html;
@@ -542,13 +556,13 @@ impl AuthService {
             ));
         }
 
-        // Generate code and embed in reset link
-        let reset_url_prefix = format!("{base_url}/reset-password?email={trimmed}");
+        // Generate code and embed in signed 10-minute reset link
+        let reset_url_base = format!("{base_url}/reset-password");
         self.issue_email_otp(
             &user,
             CodePurpose::ResetPassword,
             language,
-            Some(&reset_url_prefix),
+            Some(&reset_url_base),
         )
         .await
     }
@@ -589,6 +603,28 @@ impl AuthService {
         }
 
         let now = Utc::now();
+        if dto.exp.is_some() || dto.sig.is_some() {
+            let (Some(exp), Some(sig)) = (dto.exp, dto.sig.as_deref()) else {
+                return Err(AppError::validation_single(
+                    "sig",
+                    "Invalid or expired password reset link.",
+                ));
+            };
+            if now.timestamp() > exp {
+                return Err(AppError::validation_single(
+                    "exp",
+                    "Password reset link has expired.",
+                ));
+            }
+            let expected = compute_reset_link_sig(&email, dto.code.trim(), exp);
+            if !constant_time_eq(sig.trim(), &expected) {
+                return Err(AppError::validation_single(
+                    "sig",
+                    "Invalid or expired password reset link.",
+                ));
+            }
+        }
+
         let mut code = self
             .codes
             .find_matching_valid(&email, CodePurpose::ResetPassword, &dto.code, now)
@@ -812,5 +848,105 @@ fn normalize_patch_trimmed(field: &PatchField<String>) -> PatchField<String> {
                 PatchField::Value(trimmed)
             }
         }
+    }
+}
+
+fn reset_link_secret() -> String {
+    std::env::var("JWT_SECRET")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "smtpilot-dev-secret-change-in-production".to_string())
+}
+
+fn compute_reset_link_sig(email: &str, code: &str, exp: i64) -> String {
+    let payload = format!("reset-password|{email}|{code}|{exp}");
+    hmac_sha256_hex(&reset_link_secret(), payload.as_bytes())
+}
+
+fn hmac_sha256_hex(secret: &str, message: &[u8]) -> String {
+    const BLOCK_SIZE: usize = 64;
+    let key_bytes = secret.as_bytes();
+    let mut key_block = [0u8; BLOCK_SIZE];
+    if key_bytes.len() > BLOCK_SIZE {
+        let digest = Sha256::digest(key_bytes);
+        key_block[..digest.len()].copy_from_slice(&digest);
+    } else {
+        key_block[..key_bytes.len()].copy_from_slice(key_bytes);
+    }
+
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    let digest = outer.finalize();
+
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn percent_encode_query_value(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(&mut out, "%{byte:02X}");
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod reset_link_tests {
+    use super::*;
+
+    #[test]
+    fn computes_and_verifies_signed_reset_link_parameters() {
+        let sig = compute_reset_link_sig("user@example.com", "123456", 1_900_000_000);
+        assert_eq!(sig.len(), 64);
+        assert!(constant_time_eq(
+            &sig,
+            &compute_reset_link_sig("user@example.com", "123456", 1_900_000_000)
+        ));
+        assert!(!constant_time_eq(
+            &sig,
+            &compute_reset_link_sig("user@example.com", "999999", 1_900_000_000)
+        ));
+        assert_eq!(
+            percent_encode_query_value("a+b@example.com"),
+            "a%2Bb%40example.com"
+        );
     }
 }

@@ -257,6 +257,10 @@ pub struct VerifyEmailCodeDto {
 pub struct ResetPasswordDto {
     pub email: String,
     pub code: String,
+    #[serde(default)]
+    pub exp: Option<i64>,
+    #[serde(default)]
+    pub sig: Option<String>,
     pub new_password: String,
     pub confirm_password: String,
 }

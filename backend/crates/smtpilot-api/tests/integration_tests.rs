@@ -1167,6 +1167,41 @@ async fn verify_one_click_auth_for_state(backend: &str, state: AppState) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] forgot-password cooldown 422");
 
+    // Tampered reset link signature or expired timestamp must fail with 422
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/reset-password",
+        Some(json!({
+            "email": "customer@example.com",
+            "code": reset_code,
+            "exp": chrono::Utc::now().timestamp() + 300,
+            "sig": "tampered-signature",
+            "newPassword": "ResetPassword1",
+            "confirmPassword": "ResetPassword1"
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] tampered sig 422");
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/auth/reset-password",
+        Some(json!({
+            "email": "customer@example.com",
+            "code": reset_code,
+            "exp": 1_000_000_000,
+            "sig": "any-sig",
+            "newPassword": "ResetPassword1",
+            "confirmPassword": "ResetPassword1"
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "[{backend}] expired link 422");
+
     let (status, _) = send_req_with_auth(
         &app,
         "POST",
