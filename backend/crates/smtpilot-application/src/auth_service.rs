@@ -6,9 +6,10 @@ use uuid::Uuid;
 
 use smtpilot_domain::{
     apply_nullable, AppError, Code, CodePurpose, CodeRepository, CodeStatus, CodeType,
-    DispatchPayload, Language, MailTransport, MimeComposeInput, MimeComposer, PasswordHasher,
-    PatchField, ServerRepository, ServerStatus, SettingRepository, TokenService, User,
-    UserRepository, UserStatus, UserWithAccess,
+    DispatchPayload, DkimSigner, Language, MailAccountRepository, MailLog, MailLogRepository,
+    MailLogStatus, MailTransport, ManagedDomainRepository, MimeComposeInput, MimeComposer,
+    PasswordHasher, PatchField, ServerRepository, ServerStatus, SettingRepository, TokenService,
+    User, UserRepository, UserStatus, UserWithAccess,
 };
 
 use crate::dtos::{ChangeOwnPasswordDto, ResetPasswordDto, UpdateProfileDto};
@@ -38,6 +39,10 @@ pub struct AuthService {
     settings: Arc<dyn SettingRepository>,
     servers: Arc<dyn ServerRepository>,
     codes: Arc<dyn CodeRepository>,
+    domains: Arc<dyn ManagedDomainRepository>,
+    mail_accounts: Arc<dyn MailAccountRepository>,
+    mail_logs: Arc<dyn MailLogRepository>,
+    dkim: Arc<dyn DkimSigner>,
     composer: Arc<dyn MimeComposer>,
     transport: Arc<dyn MailTransport>,
 }
@@ -51,6 +56,10 @@ impl AuthService {
         settings: Arc<dyn SettingRepository>,
         servers: Arc<dyn ServerRepository>,
         codes: Arc<dyn CodeRepository>,
+        domains: Arc<dyn ManagedDomainRepository>,
+        mail_accounts: Arc<dyn MailAccountRepository>,
+        mail_logs: Arc<dyn MailLogRepository>,
+        dkim: Arc<dyn DkimSigner>,
         composer: Arc<dyn MimeComposer>,
         transport: Arc<dyn MailTransport>,
     ) -> Self {
@@ -61,6 +70,10 @@ impl AuthService {
             settings,
             servers,
             codes,
+            domains,
+            mail_accounts,
+            mail_logs,
+            dkim,
             composer,
             transport,
         }
@@ -300,29 +313,96 @@ impl AuthService {
             .unwrap_or("127.0.0.1")
             .to_string();
         let from_email = format!("noreply@{domain}");
+        let noreply_account = self
+            .mail_accounts
+            .find_active_by_email(&from_email)
+            .await
+            .ok()
+            .flatten();
+        let effective_from = noreply_account
+            .as_ref()
+            .map(|a| a.email.clone())
+            .unwrap_or_else(|| from_email.clone());
+        let effective_name = noreply_account
+            .as_ref()
+            .and_then(|a| a.display_name.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "SMTPilot".to_string());
         let msg_id = format!("<{}@{domain}>", Uuid::new_v4());
 
         if let Ok(composed) = self.composer.compose(&MimeComposeInput {
-            from_name: Some("SMTPilot".to_string()),
-            from_email: from_email.clone(),
+            from_name: Some(effective_name),
+            from_email: effective_from.clone(),
             to_email: email.clone(),
             subject: subject.to_string(),
-            html_body: Some(html_body),
-            text_body: Some(text_body),
+            html_body: Some(html_body.clone()),
+            text_body: Some(text_body.clone()),
             unsubscribe_url: None,
-            message_id: msg_id,
+            message_id: msg_id.clone(),
             attachments: Vec::new(),
         }) {
-            let _ = self
+            let mut signed_rfc822 = composed.raw_rfc822;
+            let mut dkim_signed = false;
+            if let Ok(Some(managed_domain)) = self.domains.find_active_domain_by_name(domain).await {
+                if let Some(ref private_key) = managed_domain.dkim_private_key {
+                    let selector = managed_domain
+                        .dkim_selector
+                        .as_deref()
+                        .unwrap_or("smtpilot1");
+                    if let Ok(signed) = self.dkim.sign_message(&signed_rfc822, domain, selector, private_key) {
+                        signed_rfc822 = signed;
+                        dkim_signed = true;
+                    }
+                }
+            }
+            let send_res = self
                 .transport
                 .send(DispatchPayload {
                     source_ip,
                     ehlo_hostname: ehlo,
-                    from_email,
+                    from_email: effective_from.clone(),
                     to_email: email.clone(),
-                    signed_rfc822: composed.raw_rfc822,
+                    signed_rfc822,
                 })
                 .await;
+
+            if let Some(account) = noreply_account {
+                let (log_status, smtp_response) = match send_res {
+                    Ok(dispatch) => {
+                        let st = if !dispatch.delivered {
+                            MailLogStatus::Failed
+                        } else if dispatch.dry_run {
+                            MailLogStatus::DryRun
+                        } else {
+                            MailLogStatus::Delivered
+                        };
+                        (st, Some(dispatch.smtp_response))
+                    }
+                    Err(e) => (MailLogStatus::Failed, Some(e.to_string())),
+                };
+                let log_now = Utc::now();
+                let _ = self
+                    .mail_logs
+                    .save(MailLog {
+                        id: Uuid::new_v4(),
+                        mail_account_id: account.id,
+                        domain_id: account.domain_id,
+                        user_id: account.user_id,
+                        from_email: effective_from,
+                        to_email: email.clone(),
+                        subject: subject.to_string(),
+                        body_text: Some(text_body),
+                        body_html: Some(html_body),
+                        message_id: msg_id,
+                        dkim_signed,
+                        status: log_status,
+                        smtp_response,
+                        created_at: log_now,
+                        updated_at: log_now,
+                        deleted_at: None,
+                    })
+                    .await;
+            }
         }
 
         let is_prod = std::env::var("APP_ENV")
@@ -334,6 +414,19 @@ impl AuthService {
             cooldown_seconds: expiry_mins * 60,
             debug_code: if is_prod { None } else { Some(value) },
         })
+    }
+
+    pub async fn active_verify_email_expires_at(&self, email: &str) -> Option<DateTime<Utc>> {
+        let normalized = email.trim().to_lowercase();
+        if normalized.is_empty() {
+            return None;
+        }
+        self.codes
+            .find_active_valid(&normalized, CodePurpose::VerifyEmail, Utc::now())
+            .await
+            .ok()
+            .flatten()
+            .and_then(|c| c.expired_at)
     }
 
     pub async fn send_verify_email(&self, user_id: Uuid) -> Result<OtpSendResult, AppError> {

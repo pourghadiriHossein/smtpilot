@@ -9,9 +9,11 @@ use uuid::Uuid;
 use smtpilot_domain::{
     apply_nullable, apply_required, validate_not_null_when_specified, AdminBootstrapInput,
     AgsBootstrapRepository, AppError, CertbotIssueInput, CertbotManager, DnsInspector,
-    DomainDnsRecord, IpReputationReport, ManagedDomain, ObjectStorage, PasswordHasher,
-    RoleRepository, S3ConnectionTestInput, Server, ServerProbe, ServerRepository, ServerSslStatus,
-    ServerStatus, Setting, SettingCategory, SettingRepository, TrashFilter, UserRepository,
+    DomainDnsRecord, IpPool, IpPoolRepository, IpReputationReport, IpStatus, MailAccount,
+    MailAccountRepository, MailAccountStatus, ManagedDomain, ObjectStorage, PasswordHasher,
+    RoleRepository, S3ConnectionTestInput, SendingIp, SendingIpRepository, Server, ServerProbe,
+    ServerRepository, ServerSslStatus, ServerStatus, Setting, SettingCategory, SettingRepository,
+    StreamType, TrashFilter, UserRepository,
 };
 
 use crate::auth_service::{AuthService, OtpSendResult};
@@ -58,6 +60,7 @@ pub struct ServerPublicStatus {
     pub ssl_expires_at: Option<chrono::DateTime<Utc>>,
     pub storage_disk: String,
     pub ssl_job: Option<SslJobState>,
+    pub verify_email_expires_at: Option<chrono::DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +84,9 @@ pub struct ServerService {
     settings: Arc<dyn SettingRepository>,
     object_storage: Arc<dyn ObjectStorage>,
     auth_service: Arc<AuthService>,
+    ip_pools: Arc<dyn IpPoolRepository>,
+    sending_ips: Arc<dyn SendingIpRepository>,
+    mail_accounts: Arc<dyn MailAccountRepository>,
 }
 
 impl ServerService {
@@ -98,6 +104,9 @@ impl ServerService {
         settings: Arc<dyn SettingRepository>,
         object_storage: Arc<dyn ObjectStorage>,
         auth_service: Arc<AuthService>,
+        ip_pools: Arc<dyn IpPoolRepository>,
+        sending_ips: Arc<dyn SendingIpRepository>,
+        mail_accounts: Arc<dyn MailAccountRepository>,
     ) -> Self {
         Self {
             servers,
@@ -112,6 +121,9 @@ impl ServerService {
             settings,
             object_storage,
             auth_service,
+            ip_pools,
+            sending_ips,
+            mail_accounts,
         }
     }
 
@@ -205,6 +217,11 @@ impl ServerService {
         };
 
         let ssl_job = parse_ssl_job(&server.meta);
+        let verify_email_expires_at = if steps.mail_verified && !steps.email_verified {
+            self.active_super_admin_verify_expires_at().await
+        } else {
+            None
+        };
 
         Ok(ServerPublicStatus {
             status: server.status,
@@ -218,7 +235,22 @@ impl ServerService {
             ssl_expires_at: server.ssl_expires_at,
             storage_disk: server.storage_disk,
             ssl_job,
+            verify_email_expires_at,
         })
+    }
+
+    async fn active_super_admin_verify_expires_at(&self) -> Option<chrono::DateTime<Utc>> {
+        let users = self.users.list_users(TrashFilter::ActiveOnly).await.ok()?;
+        for u in users {
+            if let Ok((roles, _)) = self.users.get_user_roles_and_permissions(u.id).await {
+                if roles.iter().any(|r| r == "superAdmin") {
+                    if let Some(ref email) = u.email {
+                        return self.auth_service.active_verify_email_expires_at(email).await;
+                    }
+                }
+            }
+        }
+        None
     }
 
     pub async fn setup_create_admin(&self, dto: SetupAdminDto) -> Result<Server, AppError> {
@@ -389,8 +421,112 @@ impl ServerService {
             server.meta = set_steps(server.meta, &steps);
             server.updated_at = Utc::now();
             server = self.servers.save(server).await?;
+            self.ensure_default_otp_pool_and_sending_ip(&server).await?;
+            self.ensure_default_noreply_mailbox(&domain).await?;
         }
         Ok((server, result))
+    }
+
+    async fn ensure_default_noreply_mailbox(
+        &self,
+        domain: &ManagedDomain,
+    ) -> Result<(), AppError> {
+        let email = format!("noreply@{}", domain.domain);
+        if self.mail_accounts.find_active_by_email(&email).await?.is_some() {
+            return Ok(());
+        }
+        let password_hash = self.hasher.hash_password("123456")?;
+        let now = Utc::now();
+        let _ = self
+            .mail_accounts
+            .save(MailAccount {
+                id: Uuid::new_v4(),
+                domain_id: domain.id,
+                user_id: domain.user_id,
+                local_part: "noreply".to_string(),
+                email,
+                display_name: Some("SMTPilot".to_string()),
+                password_hash,
+                quota_mb: 1024,
+                daily_send_limit: 500,
+                status: MailAccountStatus::Active,
+                last_login_at: None,
+                created_at: now,
+                updated_at: now,
+                deleted_at: None,
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn ensure_default_otp_pool_and_sending_ip(
+        &self,
+        server: &Server,
+    ) -> Result<(), AppError> {
+        let now = Utc::now();
+        let pool = if let Some(existing) = self.ip_pools.find_active_by_name("otp-pool").await? {
+            existing
+        } else {
+            self.ip_pools
+                .save(IpPool {
+                    id: Uuid::new_v4(),
+                    name: "otp-pool".to_string(),
+                    stream_type: StreamType::Transactional,
+                    description: Some(
+                        "Default transactional / OTP pool created during server setup".to_string(),
+                    ),
+                    created_at: now,
+                    updated_at: now,
+                    deleted_at: None,
+                })
+                .await?
+        };
+
+        let Some(ip) = server
+            .ipv4
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(());
+        };
+
+        let existing_ip = self.sending_ips.find_by_ip(ip).await?;
+        if existing_ip.as_ref().is_some_and(|s| s.deleted_at.is_none()) {
+            return Ok(());
+        }
+
+        let ehlo = server
+            .mail_hostname
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| server.domain.as_deref().map(|d| format!("mail.{}", d)))
+            .unwrap_or_else(|| "mail.localhost".to_string());
+
+        let _ = self
+            .sending_ips
+            .save(SendingIp {
+                id: Uuid::new_v4(),
+                ip_pool_id: pool.id,
+                ip_address: ip.to_string(),
+                ehlo_hostname: ehlo,
+                ptr_record: None,
+                fcrdns_valid: false,
+                warmup_stage: 1,
+                daily_limit: 500,
+                sent_today: 0,
+                status: IpStatus::Active,
+                blacklist_hits: Vec::new(),
+                reputation_score: 100,
+                last_checked_at: None,
+                created_at: now,
+                updated_at: now,
+                deleted_at: None,
+            })
+            .await?;
+        Ok(())
     }
 
     pub async fn setup_issue_ssl(&self, dto: SetupSslDto) -> Result<(Server, String), AppError> {

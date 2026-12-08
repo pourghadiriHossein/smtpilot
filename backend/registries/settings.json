@@ -95,7 +95,7 @@
       "category": "mail",
       "title": "Delivery Mode",
       "key": "mail.delivery_mode",
-      "value": "dry_run",
+      "value": "direct_mx",
       "meta": { "inputType": "select", "options": ["dry_run", "relay", "direct_mx"], "requiresRestart": false }
     },
     {

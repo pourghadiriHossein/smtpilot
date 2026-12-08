@@ -54,6 +54,16 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Auto-Provision `noreply@<domain>` Mailbox, Logged OTP Delivery & User State Refresh (2026-12-08)**:
+  - Injected `MailAccountRepository` into `ServerService` (`server_service.rs`, `state.rs`) so Step 3 (`setup_verify_dns`) idempotently creates `noreply@<domain>` (`display_name = "SMTPilot"`, password `"123456"`, `quota_mb = 1024`, `daily_send_limit = 500`, `status = Active`).
+  - Injected `MailAccountRepository` and `MailLogRepository` into `AuthService` (`auth_service.rs`, `state.rs`) so OTP emails send through the `noreply@<domain>` mailbox with DKIM signing and persist `MailLog` entries in `mail_logs`.
+  - Updated `App.tsx` `ServerSetupWizard` `onCompleted` to refresh `api.me()` so `emailVerifyAt` reflects immediately in `UserDashboard`.
+- **Auto-Provision `otp-pool` & Primary `SendingIp` on DNS Verification (2026-12-08)**:
+  - Injected `IpPoolRepository` and `SendingIpRepository` into `ServerService` (`server_service.rs`, `state.rs`) and added `ensure_default_otp_pool_and_sending_ip`, which idempotently creates `otp-pool` (`transactional`) and registers the server's primary IPv4 (`ehlo_hostname = mail_hostname`, `daily_limit = 500`, `status = Active`) as soon as Step 3 (`setup_verify_dns`) passes. Verified in `server_setup_wizard_and_inactive_login_guard`.
+- **Permanent `direct_mx` Default, DKIM-Signed OTP Emails & Persistent 10-Min OTP Countdown (2026-12-08)**:
+  - Changed default `mail.delivery_mode` to `"direct_mx"` in `backend/registries/settings.json`, `docker-compose.yml`, `.env.example`, and `scripts/install.sh` so fresh deployments deliver mail immediately over port 25.
+  - Wired `ManagedDomainRepository` and `DkimSigner` into `AuthService` (`auth_service.rs`, `state.rs`) so OTP emails (`verify_email`, `forgot_password`, `change_password`) are DKIM-signed using the platform domain's private key (`SPF + DKIM + DMARC` pass).
+  - Exposed `verify_email_expires_at` on `ServerPublicStatus` (`server_service.rs`, `auth_service.rs`) backed by the `codes` table, and added a persistent `MM:SS` countdown (`resendOtpIn`) in `ServerSetupWizard.tsx` (`types/api.ts`, `messages.json`) that survives page refreshes.
 - **Post-SSL Direct-IP Blocking, Auto-Redirect to Domain & S3 Test/Save Split (2026-12-07)**:
   - Updated `frontend/Dockerfile` and `frontend/docker-entrypoint-ssl.sh` so once SSL certificates exist, direct HTTP/HTTPS access by server IP is blocked (`403` on HTTP catch-all, `ssl_reject_handshake on` on HTTPS catch-all) and `http://<domain>` redirects (`301`) to `https://<domain>`.
   - Updated `ServerSetupWizard.tsx` to hold Step 4 when `sslJustIssued` or `needsDomainRedirect` is true and auto-redirect to `https://<domain>/admin` after 4 seconds.

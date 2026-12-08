@@ -278,6 +278,10 @@ impl AppState {
             repos.settings.clone(),
             repos.servers.clone(),
             repos.codes.clone(),
+            repos.managed_domains.clone(),
+            repos.mail_accounts.clone(),
+            repos.mail_logs.clone(),
+            adapters.dkim.clone(),
             adapters.composer.clone(),
             adapters.transport.clone(),
         ));
@@ -333,6 +337,9 @@ impl AppState {
             repos.settings.clone(),
             adapters.object_storage,
             auth.clone(),
+            repos.ip_pools.clone(),
+            repos.sending_ips.clone(),
+            repos.mail_accounts.clone(),
         ));
         let users_mgmt = Arc::new(UserManagementService::new(
             repos.users.clone(),

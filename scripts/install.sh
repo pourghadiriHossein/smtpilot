@@ -241,10 +241,7 @@ prepare_env() {
       run_cmd "sed -i 's|smtpilot_secret_password|${generated_db_pass}|g' .env"
     fi
     if grep -q "^DELIVERY_MODE=dry_run$" .env 2>/dev/null; then
-      run_cmd "sed -i 's/^DELIVERY_MODE=.*/DELIVERY_MODE=relay/' .env"
-    fi
-    if grep -q "^SMTP_RELAY_HOST=$" .env 2>/dev/null; then
-      run_cmd "sed -i 's/^SMTP_RELAY_HOST=.*/SMTP_RELAY_HOST=stalwart/' .env"
+      run_cmd "sed -i 's/^DELIVERY_MODE=.*/DELIVERY_MODE=direct_mx/' .env"
     fi
   fi
 }

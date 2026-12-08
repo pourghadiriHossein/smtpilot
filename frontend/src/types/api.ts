@@ -165,6 +165,7 @@ export interface ServerPublicStatus {
   sslStatus: ServerSslStatus;
   sslExpiresAt: string | null;
   sslJob?: SslJobState | null;
+  verifyEmailExpiresAt?: string | null;
 }
 
 export interface ServerRecord {

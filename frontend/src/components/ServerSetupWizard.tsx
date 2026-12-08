@@ -107,6 +107,38 @@ export function ServerSetupWizard({
   const [adminOtpCode, setAdminOtpCode] = useState("");
   const [adminOtpSentTo, setAdminOtpSentTo] = useState<string | null>(null);
   const [adminOtpDebugCode, setAdminOtpDebugCode] = useState<string | null>(null);
+  const [otpExpiresAt, setOtpExpiresAt] = useState<string | null>(
+    () => serverStatus.verifyEmailExpiresAt ?? null
+  );
+  const [otpRemainingSecs, setOtpRemainingSecs] = useState<number>(() => {
+    if (!serverStatus.verifyEmailExpiresAt) return 0;
+    const ms = Date.parse(serverStatus.verifyEmailExpiresAt) - Date.now();
+    return Number.isFinite(ms) && ms > 0 ? Math.ceil(ms / 1000) : 0;
+  });
+
+  useEffect(() => {
+    if (serverStatus.verifyEmailExpiresAt) {
+      setOtpExpiresAt(serverStatus.verifyEmailExpiresAt);
+    }
+  }, [serverStatus.verifyEmailExpiresAt]);
+
+  useEffect(() => {
+    if (!otpExpiresAt) {
+      setOtpRemainingSecs(0);
+      return;
+    }
+    const updateRemaining = () => {
+      const ms = Date.parse(otpExpiresAt) - Date.now();
+      const secs = Number.isFinite(ms) && ms > 0 ? Math.ceil(ms / 1000) : 0;
+      setOtpRemainingSecs(secs);
+      if (secs === 0) {
+        setOtpExpiresAt(null);
+      }
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpExpiresAt]);
 
   useEffect(() => {
     if (!ipv4 && (serverStatus.ipv4 || serverStatus.detectedIpv4)) {
@@ -447,6 +479,9 @@ export function ServerSetupWizard({
       const res = await api.setupSendVerifyEmail();
       setAdminOtpSentTo(res.email);
       setAdminOtpDebugCode(res.debugCode ?? null);
+      if (res.expiresAt) {
+        setOtpExpiresAt(res.expiresAt);
+      }
       setNotice({
         type: "ok",
         text: tr("otpSentNotice", { email: res.email })
@@ -1276,12 +1311,18 @@ export function ServerSetupWizard({
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || otpRemainingSecs > 0}
                 onClick={handleSendAdminOtp}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-sm font-medium cursor-pointer disabled:opacity-60"
               >
                 {busy && <ButtonSpinner className="w-4 h-4" />}
-                {tr("sendOtpCodeBtn")}
+                {otpRemainingSecs > 0
+                  ? tr("resendOtpIn", {
+                      time: `${String(Math.floor(otpRemainingSecs / 60)).padStart(2, "0")}:${String(
+                        otpRemainingSecs % 60
+                      ).padStart(2, "0")}`
+                    })
+                  : tr("sendOtpCodeBtn")}
               </button>
               {adminOtpSentTo && (
                 <span className="text-xs text-emerald-600 dark:text-emerald-400 font-mono">

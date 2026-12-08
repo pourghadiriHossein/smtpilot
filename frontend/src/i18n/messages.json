@@ -1199,6 +1199,10 @@
     "en": "Send 10-Min Verification Code",
     "fa": "ارسال کد تایید ۱۰ دقیقه‌ای"
   },
+  "resendOtpIn": {
+    "en": "Resend in {time}",
+    "fa": "ارسال مجدد تا {time}"
+  },
   "verifyEmailCodeBtn": {
     "en": "Verify Email & Activate",
     "fa": "تایید ایمیل و فعال‌سازی"

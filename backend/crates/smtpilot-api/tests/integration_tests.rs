@@ -3000,6 +3000,58 @@ async fn server_setup_wizard_and_inactive_login_guard() {
     assert_eq!(body["data"]["verifiedCount"], body["data"]["totalCount"]);
     assert_eq!(body["data"]["server"]["meta"]["steps"]["dnsVerified"], true);
 
+    // Step 3 also auto-creates otp-pool (transactional) and registers server IPv4 (dailyLimit=500)
+    let (status, pools_body) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/ip-pools",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let pools = pools_body["data"]["ipPools"].as_array().expect("ipPools array");
+    assert!(pools
+        .iter()
+        .any(|p| p["name"] == "otp-pool" && p["streamType"] == "transactional"));
+
+    let (status, ips_body) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/sending-ips",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let ips = ips_body["data"]["sendingIps"].as_array().expect("sendingIps array");
+    assert!(ips.iter().any(|ip| {
+        ip["ipAddress"] == "203.0.113.10"
+            && ip["ehloHostname"] == "mail.setup.smtpilot.test"
+            && ip["dailyLimit"] == 500
+    }));
+
+    // Step 3 also auto-creates noreply@<domain> mailbox (quota=1024, dailySendLimit=500)
+    let (status, accounts_body) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/mail-accounts",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let accounts = accounts_body["data"]["mailAccounts"]
+        .as_array()
+        .expect("mailAccounts array");
+    assert!(accounts.iter().any(|a| {
+        a["email"] == "noreply@setup.smtpilot.test"
+            && a["displayName"] == "SMTPilot"
+            && a["quotaMb"] == 1024
+            && a["dailySendLimit"] == 500
+            && a["status"] == "active"
+    }));
+
     // 5. Step 4: Issue Certbot SSL (install certbot first on mock)
     let _ = send_req_with_auth(
         &app,
@@ -3088,6 +3140,28 @@ async fn server_setup_wizard_and_inactive_login_guard() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["data"]["server"]["status"], "active");
     assert_eq!(body["data"]["server"]["meta"]["steps"]["emailVerified"], true);
+
+    // Verify OTP email was logged in mail_logs under noreply@setup.smtpilot.test with DKIM
+    let (status, logs_body) = send_domain_req(
+        "GET",
+        "/api/v1/mail/logs",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let logs = logs_body["data"]["mailLogs"]
+        .as_array()
+        .expect("mailLogs array");
+    assert!(
+        logs.iter().any(|l| {
+            l["fromEmail"] == "noreply@setup.smtpilot.test"
+                && l["toEmail"] == "root@setup.smtpilot.test"
+                && l["dkimSigned"] == true
+        }),
+        "expected OTP mail log with dkimSigned=true, got: {:?}",
+        logs
+    );
 
     // Normal user can now register/login
     let (status, _) = send_domain_req(

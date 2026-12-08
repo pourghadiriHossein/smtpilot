@@ -161,7 +161,13 @@ export default function App() {
         isSuperAdmin={isAdmin}
         onStatusUpdated={(next) => setServerStatus(next)}
         onRequireLogin={() => navigate("/login")}
-        onCompleted={() => navigate("/admin", { replace: true })}
+        onCompleted={() => {
+          api
+            .me()
+            .then((u) => setUser(u))
+            .catch(() => {});
+          navigate("/admin", { replace: true });
+        }}
         onLogout={user ? handleLogout : undefined}
       />
     );
