@@ -797,6 +797,86 @@
     {
       "method": "get",
       "service": "ags",
+      "path": "^api/v1/server/domain$",
+      "permission": [
+        "serverDomain.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/server/domain/verify\\-dns$",
+      "permission": [
+        "serverDomain.verifyDns"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/server/mail\\-accounts$",
+      "permission": [
+        "serverMailAccounts.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/server/mail\\-accounts$",
+      "permission": [
+        "serverMailAccounts.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "patch",
+      "service": "ags",
+      "path": "^api/v1/server/mail\\-accounts/[^/]+$",
+      "permission": [
+        "serverMailAccounts.update"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "ags",
+      "path": "^api/v1/server/mail\\-accounts/[^/]+$",
+      "permission": [
+        "serverMailAccounts.delete"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/server/mail/send$",
+      "permission": [
+        "serverMail.send"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/server/mail/logs$",
+      "permission": [
+        "serverMailLogs.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "ags",
       "path": "^api/v1/media/[^/]+$",
       "permission": [],
       "needAuthentication": false,

@@ -20,6 +20,10 @@ import type {
   PaginationMeta,
   PanelDomainDnsReport,
   SendingIp,
+  ServerDomain,
+  ServerDomainDnsRecord,
+  ServerMailAccount,
+  ServerMailLog,
   ServerPublicStatus,
   ServerRecord,
   ServerStatus,
@@ -75,10 +79,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   notifyNetworkListeners();
   try {
     const token = getStoredToken();
+    const activeLang =
+      typeof window !== "undefined" && window.localStorage.getItem("smtpilot_lang") === "en"
+        ? "en"
+        : "fa";
     const res = await fetch(`${BASE}${path}`, {
       ...init,
       headers: {
         "Content-Type": "application/json",
+        "Accept-Language": activeLang,
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(init?.headers ?? {})
       }
@@ -502,6 +511,7 @@ export const api = {
     password: string;
     quotaMb?: number;
     dailySendLimit?: number;
+    acceptReplies?: boolean;
   }) =>
     request<{ mailAccount: MailAccount }>("/mail-accounts", {
       method: "POST",
@@ -514,6 +524,7 @@ export const api = {
       password?: string;
       quotaMb?: number;
       dailySendLimit?: number;
+      acceptReplies?: boolean;
       status?: "active" | "suspended";
     }
   ) =>
@@ -543,6 +554,7 @@ export const api = {
     password: string;
     quotaMb?: number;
     dailySendLimit?: number;
+    acceptReplies?: boolean;
   }) =>
     request<{ mailAccount: MailAccount }>("/my-mail-accounts", {
       method: "POST",
@@ -555,6 +567,7 @@ export const api = {
       password?: string;
       quotaMb?: number;
       dailySendLimit?: number;
+      acceptReplies?: boolean;
       status?: "active" | "suspended";
     }
   ) =>
@@ -650,8 +663,8 @@ export const api = {
   }) =>
     request<{
       server: ServerRecord;
-      domain: ManagedDomain;
-      dnsRecords: DomainDnsRecord[];
+      domain: ServerDomain;
+      dnsRecords: ServerDomainDnsRecord[];
     }>("/server/setup/domain", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -659,8 +672,8 @@ export const api = {
   setupVerifyDns: () =>
     request<{
       server: ServerRecord;
-      domain: ManagedDomain;
-      dnsRecords: DomainDnsRecord[];
+      domain: ServerDomain;
+      dnsRecords: ServerDomainDnsRecord[];
       verifiedCount: number;
       totalCount: number;
     }>("/server/setup/verify-dns", {
@@ -715,7 +728,66 @@ export const api = {
       body: JSON.stringify(payload)
     }),
   checkServerMailReadiness: () =>
-    request<{ report: MailReadinessReport }>("/server/mail-check")
+    request<{ report: MailReadinessReport }>("/server/mail-check"),
+  getServerDomain: () =>
+    request<{ serverDomain: ServerDomain | null; dnsRecords: ServerDomainDnsRecord[] }>(
+      "/server/domain"
+    ),
+  verifyServerDomainDns: () =>
+    request<{
+      serverDomain: ServerDomain;
+      dnsRecords: ServerDomainDnsRecord[];
+      verifiedCount: number;
+      totalCount: number;
+    }>("/server/domain/verify-dns", { method: "POST" }),
+  listServerMailAccounts: () =>
+    request<{ mailAccounts: ServerMailAccount[] }>("/server/mail-accounts"),
+  createServerMailAccount: (payload: {
+    localPart: string;
+    displayName?: string;
+    password: string;
+    quotaMb?: number;
+    dailySendLimit?: number;
+    acceptReplies: boolean;
+  }) =>
+    request<{ mailAccount: ServerMailAccount }>("/server/mail-accounts", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  updateServerMailAccount: (
+    id: string,
+    payload: {
+      displayName?: string | null;
+      password?: string;
+      quotaMb?: number;
+      dailySendLimit?: number;
+      acceptReplies?: boolean;
+      status?: "active" | "suspended";
+    }
+  ) =>
+    request<{ mailAccount: ServerMailAccount }>(`/server/mail-accounts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+  deleteServerMailAccount: (id: string) =>
+    request<void>(`/server/mail-accounts/${id}`, { method: "DELETE" }),
+  sendServerMail: (payload: {
+    serverMailAccountId: string;
+    toEmail: string;
+    subject: string;
+    htmlBody?: string;
+    textBody?: string;
+  }) =>
+    request<{ log: ServerMailLog; accepted: boolean; dryRun: boolean }>("/server/mail/send", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  listServerMailLogs: (serverMailAccountId?: string) =>
+    request<{ mailLogs: ServerMailLog[] }>(
+      serverMailAccountId
+        ? `/server/mail/logs?serverMailAccountId=${encodeURIComponent(serverMailAccountId)}`
+        : "/server/mail/logs"
+    )
 };
 
 export type { ApiResponse };

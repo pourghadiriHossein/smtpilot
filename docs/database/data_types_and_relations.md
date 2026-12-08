@@ -14,6 +14,8 @@
 - `users` ← `domains`, `mail_accounts`, `mail_logs`, `codes`, `role_user`, `permission_user`
 - `domains` ← `domain_dns_records`, `mail_accounts`, `mail_logs`
 - `mail_accounts` ← `mail_logs`
+- `server_domains` ← `server_domain_dns_records`, `server_mail_accounts`, `server_mail_logs`
+- `server_mail_accounts` ← `server_mail_logs`
 
 ---
 
@@ -86,7 +88,7 @@
    - `mail_accounts` (`20261201000002`):
      - ایندکس یکتای جزئی `uq_mail_accounts_email_active` روی `mail_accounts(email) WHERE deleted_at IS NULL`
      - ایندکس‌های `idx_mail_accounts_domain_active` و `idx_mail_accounts_user_active`
-     - محدودیت‌های `quota_mb > 0`، `daily_send_limit > 0`، `status IN ('active','suspended')`، `local_part = LOWER(local_part)`، `email = LOWER(email)`
+     - محدودیت‌های `quota_mb > 0`، `daily_send_limit > 0`، `accept_replies (bool, default true)` (`20261208000001`)، `status IN ('active','suspended')`، `local_part = LOWER(local_part)`، `email = LOWER(email)`
    - `mail_logs` (`20261201000003`):
      - ایندکس‌های `idx_mail_logs_user_active`، `idx_mail_logs_account_active`، `idx_mail_logs_domain_active` (`WHERE deleted_at IS NULL`)
      - محدودیت `status IN ('queued','dry_run','delivered','failed')`
@@ -95,3 +97,7 @@
    - `media` (`20261206000001`):
      - `disk (text)`، `object_key (text)`، `original_name (text)`، `extension (text)`، `mime_type (text)`، `size (bigint)`، `checksum (text)`، `meta (jsonb)`
      - `domains.bimi_media_id -> media(id)` (`ON DELETE SET NULL`)
+   - `server_domains`, `server_domain_dns_records`, `server_mail_accounts`, `server_mail_logs` (`20261208000001`):
+     - ایندکس یکتای جزئی `uq_server_domains_domain_active` و `uq_server_mail_accounts_email_active` (`WHERE deleted_at IS NULL`)
+     - قیدهای `chk_server_domains_domain_lower`، `chk_server_domains_ssl_status`، `chk_server_domains_dns_status`، `chk_server_domains_status`، `chk_server_dns_type`، `chk_server_dns_verif_status`، `chk_server_mail_accounts_email_lower`، `chk_server_mail_accounts_status`، `chk_server_mail_logs_status`
+     - ستون `accept_replies (bool, default true)` روی `server_mail_accounts` و `mail_accounts`

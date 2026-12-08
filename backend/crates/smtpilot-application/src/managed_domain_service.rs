@@ -14,8 +14,8 @@ use smtpilot_domain::{
     CertbotStatus, DkimSigner, DnsInspector, DnsRecordType, DnsRecordVerificationStatus,
     DomainDnsRecord, DomainDnsStatus, ManagedDomain, ManagedDomainRepository, ManagedDomainStatus,
     Media, MediaRepository, ObjectStorage, ObjectUploadInput, PanelDomainDnsReport, PatchField,
-    SendingIp, SendingIpRepository, ServerRepository, Setting, SettingCategory, SettingRepository,
-    TrashFilter,
+    SendingIp, SendingIpRepository, ServerDomainRepository, ServerRepository, Setting,
+    SettingCategory, SettingRepository, TrashFilter,
 };
 
 use crate::dtos::{
@@ -76,6 +76,7 @@ pub struct ManagedDomainService {
     certbot: Arc<dyn CertbotManager>,
     object_storage: Arc<dyn ObjectStorage>,
     servers: Arc<dyn ServerRepository>,
+    server_domains: Arc<dyn ServerDomainRepository>,
     media_repo: Arc<dyn MediaRepository>,
 }
 
@@ -90,6 +91,7 @@ impl ManagedDomainService {
         certbot: Arc<dyn CertbotManager>,
         object_storage: Arc<dyn ObjectStorage>,
         servers: Arc<dyn ServerRepository>,
+        server_domains: Arc<dyn ServerDomainRepository>,
         media_repo: Arc<dyn MediaRepository>,
     ) -> Self {
         Self {
@@ -101,6 +103,7 @@ impl ManagedDomainService {
             certbot,
             object_storage,
             servers,
+            server_domains,
             media_repo,
         }
     }
@@ -211,6 +214,24 @@ impl ManagedDomainService {
             return Err(AppError::validation_single(
                 "domain",
                 "Please provide a valid domain name (e.g. example.com).",
+            ));
+        }
+
+        if self
+            .server_domains
+            .find_active_by_name(&normalized_domain)
+            .await?
+            .is_some()
+            || self
+                .servers
+                .get_active()
+                .await?
+                .and_then(|s| s.domain)
+                .is_some_and(|d| d.trim().trim_end_matches('.').eq_ignore_ascii_case(&normalized_domain))
+        {
+            return Err(AppError::validation_single(
+                "domain",
+                "The primary server domain is reserved for system use and cannot be registered as a user domain.",
             ));
         }
 
@@ -1284,7 +1305,7 @@ fn filter_dns_records(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_mail_dns_records(
+pub(crate) fn build_mail_dns_records(
     domain_id: Uuid,
     normalized_domain: &str,
     panel_domain: Option<&str>,
@@ -1899,7 +1920,7 @@ mod tests {
     }
 }
 
-fn append_panel_aaaa_records(
+pub(crate) fn append_panel_aaaa_records(
     records: &mut Vec<DomainDnsRecord>,
     domain_id: Uuid,
     panel_domain: &str,

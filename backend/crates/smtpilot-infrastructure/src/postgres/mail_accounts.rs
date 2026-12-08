@@ -9,7 +9,7 @@ use super::error::map_db_error;
 use super::PgStore;
 
 const MAIL_ACCOUNT_COLUMNS: &str = "id, domain_id, user_id, local_part, email, display_name, \
-    password_hash, quota_mb, daily_send_limit, status, last_login_at, \
+    password_hash, quota_mb, daily_send_limit, accept_replies, status, last_login_at, \
     created_at, updated_at, deleted_at";
 
 fn row_to_mail_account(row: &sqlx::postgres::PgRow) -> Result<MailAccount, AppError> {
@@ -24,6 +24,7 @@ fn row_to_mail_account(row: &sqlx::postgres::PgRow) -> Result<MailAccount, AppEr
         password_hash: row.get("password_hash"),
         quota_mb: row.get("quota_mb"),
         daily_send_limit: row.get("daily_send_limit"),
+        accept_replies: row.get("accept_replies"),
         status: mail_account_status_from_db(&status_raw)?,
         last_login_at: row.get("last_login_at"),
         created_at: row.get("created_at"),
@@ -93,8 +94,8 @@ impl MailAccountRepository for PgStore {
                 {cols} \
              ) VALUES ( \
                 $1, $2, $3, $4, $5, $6, \
-                $7, $8, $9, $10, $11, \
-                $12, $13, $14 \
+                $7, $8, $9, $10, $11, $12, \
+                $13, $14, $15 \
              ) \
              ON CONFLICT (id) DO UPDATE SET \
                 local_part = EXCLUDED.local_part, \
@@ -103,6 +104,7 @@ impl MailAccountRepository for PgStore {
                 password_hash = EXCLUDED.password_hash, \
                 quota_mb = EXCLUDED.quota_mb, \
                 daily_send_limit = EXCLUDED.daily_send_limit, \
+                accept_replies = EXCLUDED.accept_replies, \
                 status = EXCLUDED.status, \
                 last_login_at = EXCLUDED.last_login_at, \
                 updated_at = EXCLUDED.updated_at, \
@@ -120,6 +122,7 @@ impl MailAccountRepository for PgStore {
             .bind(&account.password_hash)
             .bind(account.quota_mb)
             .bind(account.daily_send_limit)
+            .bind(account.accept_replies)
             .bind(mail_account_status_to_db(&account.status))
             .bind(account.last_login_at)
             .bind(account.created_at)

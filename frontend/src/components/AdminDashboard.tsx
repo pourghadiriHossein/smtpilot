@@ -27,6 +27,7 @@ import { DashboardShell } from "./DashboardShell";
 import { MailAccountsPanel } from "./MailAccountsPanel";
 import { MailSendPanel } from "./MailSendPanel";
 import { ManagedDomainsPanel } from "./ManagedDomainsPanel";
+import { ServerMailPanel } from "./ServerMailPanel";
 import { ServerSettingsPanel } from "./ServerSettingsPanel";
 import { SettingsPanel } from "./SettingsPanel";
 import {
@@ -84,6 +85,7 @@ export function AdminDashboard({
   const setTab = (next: AdminTab) => onNavigateTab(next);
   const [domainMenuOpen, toggleDomainMenu] = usePersistedToggle("smtpilot_menu_admin_domains", false);
   const [agsMenuOpen, toggleAgsMenu] = usePersistedToggle("smtpilot_menu_admin_ags", false);
+  const [serverMenuOpen, toggleServerMenu] = usePersistedToggle("smtpilot_menu_admin_server", false);
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -509,22 +511,61 @@ export function AdminDashboard({
               )}
             </div>
 
-            {/* Server Settings (above System Settings) */}
+            {/* Expandable Server Settings Submenu */}
             <div className="pt-1">
-              <button
-                onClick={() => go("server")}
-                title={collapsed ? tr("serverSettingsNav") : undefined}
-                className={`w-full flex items-center ${
-                  collapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3.5 py-2.5"
-                } rounded-xl text-sm font-medium transition cursor-pointer ${
-                  tab === "server"
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
-                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"
-                }`}
-              >
-                <Server className="w-4 h-4" />
-                {!collapsed && <span className="truncate">{tr("serverSettingsNav")}</span>}
-              </button>
+              {!collapsed && (
+                <button
+                  onClick={toggleServerMenu}
+                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
+                    tab === "server" || tab.startsWith("server-")
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
+                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                  }`}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Server className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{tr("serverSettingsNav")}</span>
+                  </span>
+                  {serverMenuOpen ? (
+                    <ChevronDown className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+              )}
+
+              {(collapsed || serverMenuOpen) && (
+                <div
+                  className={
+                    collapsed
+                      ? "space-y-1.5"
+                      : "mt-1 ms-4 ps-3 border-s border-slate-200 dark:border-slate-800 space-y-1"
+                  }
+                >
+                  {[
+                    { id: "server" as Tab, label: tr("serverSettingsMainTab"), icon: <Server className="w-4 h-4 shrink-0" /> },
+                    { id: "server-domain" as Tab, label: tr("serverDomainTab"), icon: <Globe className="w-4 h-4 shrink-0" /> },
+                    { id: "server-mail-accounts" as Tab, label: tr("serverMailAccountsTab"), icon: <Mail className="w-4 h-4 shrink-0" /> },
+                    { id: "server-mail-send" as Tab, label: tr("serverMailSendTab"), icon: <Send className="w-4 h-4 shrink-0" /> }
+                  ].map((sub) => (
+                    <button
+                      key={sub.id}
+                      onClick={() => go(sub.id)}
+                      title={collapsed ? sub.label : undefined}
+                      className={`w-full flex items-center ${
+                        collapsed ? "justify-center px-2 py-2.5" : "gap-2.5 px-3 py-2"
+                      } rounded-lg text-xs font-medium transition cursor-pointer ${
+                        tab === sub.id
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                      }`}
+                    >
+                      {sub.icon}
+                      {!collapsed && <span className="truncate">{sub.label}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* System Settings (always last) */}
@@ -1302,6 +1343,30 @@ export function AdminDashboard({
         {/* SERVER SETTINGS */}
         {tab === "server" && (
           <ServerSettingsPanel
+            lang={lang}
+            onNotice={(type, text) => setNotice({ type, text })}
+          />
+        )}
+
+        {tab === "server-domain" && (
+          <ServerMailPanel
+            view="domain"
+            lang={lang}
+            onNotice={(type, text) => setNotice({ type, text })}
+          />
+        )}
+
+        {tab === "server-mail-accounts" && (
+          <ServerMailPanel
+            view="mail-accounts"
+            lang={lang}
+            onNotice={(type, text) => setNotice({ type, text })}
+          />
+        )}
+
+        {tab === "server-mail-send" && (
+          <ServerMailPanel
+            view="mail-send"
             lang={lang}
             onNotice={(type, text) => setNotice({ type, text })}
           />

@@ -24,6 +24,7 @@ pub struct MimeComposeInput {
     pub unsubscribe_url: Option<String>,
     pub message_id: String,
     pub attachments: Vec<EmailAttachmentInput>,
+    pub accept_replies: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

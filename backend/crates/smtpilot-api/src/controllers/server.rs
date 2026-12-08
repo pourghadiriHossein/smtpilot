@@ -1,18 +1,20 @@
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Redirect};
 use axum::Json;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use smtpilot_application::{
-    ResolvedMedia, SetupAdminDto, SetupDomainDto, SetupMailVerifyDto, SetupSslDto,
-    SetupStorageDto, UpdateServerDto, VerifyEmailCodeDto,
+    CreateServerMailAccountDto, ResolvedMedia, SendServerMailDto, SetupAdminDto, SetupDomainDto,
+    SetupMailVerifyDto, SetupSslDto, SetupStorageDto, UpdateServerDto, UpdateServerMailAccountDto,
+    VerifyEmailCodeDto,
 };
 use smtpilot_domain::{AppError, AuthenticatedSubject, PlatformService};
 
 use crate::registry::{EndpointRegistry, PlatformHttpMethod, RegistryEndpoint};
-use crate::response::{ok_response, ApiSuccess, HttpError};
+use crate::response::{created_response, ok_response, ApiSuccess, HttpError};
 use crate::state::AppState;
 
 pub async fn get_server_status(
@@ -83,7 +85,7 @@ pub async fn setup_verify_dns(
         "Server DNS verification completed.",
         json!({
             "server": server,
-            "domain": result.domain,
+            "domain": result.server_domain,
             "dnsRecords": result.dns_records,
             "verifiedCount": result.verified_count,
             "totalCount": result.total_count,
@@ -166,13 +168,22 @@ pub async fn setup_configure_storage(
 
 pub async fn setup_send_verify_email(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Extension(subject): Extension<AuthenticatedSubject>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
     let admin_user_id = Uuid::parse_str(&subject.subject_id)
         .map_err(|_| HttpError(AppError::Unauthorized("Invalid user session.".to_string())))?;
+    let lang = match headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+    {
+        Some(ref v) if v.starts_with("fa") => smtpilot_domain::Language::Fa,
+        _ => smtpilot_domain::Language::En,
+    };
     let result = state
         .server
-        .setup_send_admin_verification_code(admin_user_id)
+        .setup_send_admin_verification_code(admin_user_id, lang)
         .await?;
     Ok(ok_response(
         "Admin verification code sent to your email.",
@@ -212,8 +223,105 @@ pub async fn serve_local_media(
     }
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerMailLogQuery {
+    pub server_mail_account_id: Option<Uuid>,
+}
+
+pub async fn get_server_domain(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let (domain, dns_records) = state.server_mail.get_server_domain_with_records().await?;
+    Ok(ok_response(
+        "Server domain retrieved.",
+        json!({ "serverDomain": domain, "dnsRecords": dns_records }),
+    ))
+}
+
+pub async fn verify_server_domain_dns(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let result = state.server_mail.verify_server_domain_dns().await?;
+    Ok(ok_response(
+        "Server domain DNS verification completed.",
+        json!({
+            "serverDomain": result.server_domain,
+            "dnsRecords": result.dns_records,
+            "verifiedCount": result.verified_count,
+            "totalCount": result.total_count,
+        }),
+    ))
+}
+
+pub async fn list_server_mail_accounts(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let accounts = state.server_mail.list_accounts().await?;
+    Ok(ok_response(
+        "Server mail accounts retrieved.",
+        json!({ "mailAccounts": accounts }),
+    ))
+}
+
+pub async fn create_server_mail_account(
+    State(state): State<AppState>,
+    Json(dto): Json<CreateServerMailAccountDto>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let account = state.server_mail.create_account(dto).await?;
+    Ok(created_response(
+        "Server mail account created.",
+        json!({ "mailAccount": account }),
+    ))
+}
+
+pub async fn update_server_mail_account(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(dto): Json<UpdateServerMailAccountDto>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let account = state.server_mail.update_account(id, dto).await?;
+    Ok(ok_response(
+        "Server mail account updated.",
+        json!({ "mailAccount": account }),
+    ))
+}
+
+pub async fn delete_server_mail_account(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, HttpError> {
+    state.server_mail.delete_account(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn send_server_mail(
+    State(state): State<AppState>,
+    Json(dto): Json<SendServerMailDto>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let res = state.server_mail.send_server_mail(dto).await?;
+    Ok(ok_response(
+        "Server mail dispatched.",
+        json!({ "log": res.log, "accepted": res.accepted, "dryRun": res.dry_run }),
+    ))
+}
+
+pub async fn list_server_mail_logs(
+    State(state): State<AppState>,
+    Query(q): Query<ServerMailLogQuery>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let logs = state
+        .server_mail
+        .list_logs(q.server_mail_account_id)
+        .await?;
+    Ok(ok_response(
+        "Server mail logs retrieved.",
+        json!({ "mailLogs": logs }),
+    ))
+}
+
 pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
-    use PlatformHttpMethod::{Get, Patch, Post};
+    use PlatformHttpMethod::{Delete, Get, Patch, Post};
     use PlatformService::Ags;
 
     registry
@@ -331,6 +439,94 @@ pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
                 true,
             ),
             setup_verify_email,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Get,
+                Ags,
+                "/api/v1/server/domain",
+                &["serverDomain.read"],
+                true,
+                true,
+            ),
+            get_server_domain,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Post,
+                Ags,
+                "/api/v1/server/domain/verify-dns",
+                &["serverDomain.verifyDns"],
+                true,
+                true,
+            ),
+            verify_server_domain_dns,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Get,
+                Ags,
+                "/api/v1/server/mail-accounts",
+                &["serverMailAccounts.list"],
+                true,
+                true,
+            ),
+            list_server_mail_accounts,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Post,
+                Ags,
+                "/api/v1/server/mail-accounts",
+                &["serverMailAccounts.create"],
+                true,
+                true,
+            ),
+            create_server_mail_account,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Patch,
+                Ags,
+                "/api/v1/server/mail-accounts/{id}",
+                &["serverMailAccounts.update"],
+                true,
+                true,
+            ),
+            update_server_mail_account,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Delete,
+                Ags,
+                "/api/v1/server/mail-accounts/{id}",
+                &["serverMailAccounts.delete"],
+                true,
+                true,
+            ),
+            delete_server_mail_account,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Post,
+                Ags,
+                "/api/v1/server/mail/send",
+                &["serverMail.send"],
+                true,
+                true,
+            ),
+            send_server_mail,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Get,
+                Ags,
+                "/api/v1/server/mail/logs",
+                &["serverMailLogs.list"],
+                true,
+                true,
+            ),
+            list_server_mail_logs,
         )
         .register(
             RegistryEndpoint::new(Get, Ags, "/api/v1/media/{id}", &[], false, false),

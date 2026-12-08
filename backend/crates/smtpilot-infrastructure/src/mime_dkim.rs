@@ -92,6 +92,18 @@ impl MimeComposer for StalwartMimeComposer {
             }
         }
 
+        if !input.accept_replies {
+            builder = builder
+                .header(
+                    "Auto-Submitted",
+                    mail_builder::headers::raw::Raw::new("auto-generated"),
+                )
+                .header(
+                    "Precedence",
+                    mail_builder::headers::raw::Raw::new("bulk"),
+                );
+        }
+
         for att in &input.attachments {
             builder = builder.attachment(
                 att.content_type.as_str(),
@@ -398,6 +410,7 @@ mod tests {
                 unsubscribe_url: Some("https://smart-space.xyz/unsubscribe".to_string()),
                 message_id: "<test-123@smart-space.xyz>".to_string(),
                 attachments: Vec::new(),
+                accept_replies: true,
             })
             .unwrap();
 
@@ -487,6 +500,7 @@ mod tests {
                     content_type: "application/pdf".to_string(),
                     content: b"%PDF-1.4 test payload".to_vec(),
                 }],
+                accept_replies: true,
             })
             .unwrap();
 

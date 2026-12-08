@@ -22,8 +22,8 @@ import { createTranslator, type Lang } from "../i18n";
 import type { Theme } from "../hooks/useTheme";
 import { api } from "../services/api";
 import type {
-  DomainDnsRecord,
   MailReadinessReport,
+  ServerDomainDnsRecord,
   ServerPublicStatus
 } from "../types/api";
 import { buildDnsExport, type DnsExportFormat } from "../utils/dnsExport";
@@ -74,7 +74,7 @@ export function ServerSetupWizard({
   const [ipv6, setIpv6] = useState(serverStatus.ipv6 ?? "");
 
   // Step 3: DNS records
-  const [dnsRecords, setDnsRecords] = useState<DomainDnsRecord[]>([]);
+  const [dnsRecords, setDnsRecords] = useState<ServerDomainDnsRecord[]>([]);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -151,18 +151,9 @@ export function ServerSetupWizard({
   useEffect(() => {
     if (!isSuperAdmin || !steps.domainConfigured || steps.dnsVerified) return;
     api
-      .listManagedDomains({ page: 1, perPage: 50 })
+      .getServerDomain()
       .then((res) => {
-        const match = res.domains.find(
-          (d) => d.domain.toLowerCase() === (serverStatus.domain ?? "").toLowerCase()
-        );
-        if (match) {
-          return api.listDomainDnsRecords(match.id, { page: 1, perPage: 100 });
-        }
-        return null;
-      })
-      .then((recRes) => {
-        if (recRes) setDnsRecords(recRes.dnsRecords);
+        if (res.dnsRecords) setDnsRecords(res.dnsRecords);
       })
       .catch(() => {});
   }, [isSuperAdmin, steps.domainConfigured, steps.dnsVerified, serverStatus.domain]);

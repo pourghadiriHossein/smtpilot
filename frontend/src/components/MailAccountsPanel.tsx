@@ -50,6 +50,7 @@ export function MailAccountsPanel({
   const [password, setPassword] = useState("");
   const [quotaMb, setQuotaMb] = useState("1024");
   const [dailySendLimit, setDailySendLimit] = useState("500");
+  const [acceptReplies, setAcceptReplies] = useState(true);
   const [creating, setCreating] = useState(false);
 
   // Paginated MailAccounts table state
@@ -148,7 +149,8 @@ export function MailAccountsPanel({
         displayName: displayName.trim() || undefined,
         password,
         quotaMb: Number(quotaMb) || 1024,
-        dailySendLimit: Number(dailySendLimit) || 500
+        dailySendLimit: Number(dailySendLimit) || 500,
+        acceptReplies
       };
       const res =
         scope === "user"
@@ -157,6 +159,7 @@ export function MailAccountsPanel({
       setLocalPart("");
       setDisplayName("");
       setPassword("");
+      setAcceptReplies(true);
       setPage(1);
       onNotice("ok", tr("mailboxCreated", { email: res.mailAccount.email }));
       await loadAccounts(1, filters);
@@ -165,6 +168,19 @@ export function MailAccountsPanel({
       onNotice("err", (err as Error).message);
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleToggleAcceptReplies = async (acc: MailAccount) => {
+    setBusyAction(`replies-${acc.id}`);
+    try {
+      const updater = scope === "user" ? api.updateMyMailAccount : api.updateMailAccount;
+      await updater(acc.id, { acceptReplies: !acc.acceptReplies });
+      await loadAccounts(page, filters);
+    } catch (err) {
+      onNotice("err", (err as Error).message);
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -353,6 +369,21 @@ export function MailAccountsPanel({
                 className={`${inputCls} w-full font-mono`}
               />
             </div>
+
+            <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={acceptReplies}
+                  onChange={(e) => setAcceptReplies(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                />
+                {tr("acceptRepliesLabel")}
+              </label>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tr("acceptRepliesHint")}
+              </span>
+            </div>
           </div>
 
           <div className="flex justify-end">
@@ -467,6 +498,21 @@ export function MailAccountsPanel({
                       </span>
                     </MobileDataRow>
 
+                    <MobileDataRow label={tr("acceptRepliesLabel")}>
+                      <button
+                        type="button"
+                        disabled={busyAction === `replies-${acc.id}`}
+                        onClick={() => handleToggleAcceptReplies(acc)}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium cursor-pointer ${
+                          acc.acceptReplies
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "bg-slate-500/15 text-slate-600 dark:text-slate-300"
+                        }`}
+                      >
+                        {acc.acceptReplies ? tr("acceptRepliesYes") : tr("acceptRepliesNo")}
+                      </button>
+                    </MobileDataRow>
+
                     <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -520,6 +566,7 @@ export function MailAccountsPanel({
                 <th className="py-2.5 text-start">{tr("email")}</th>
                 <th className="py-2.5 text-start">{tr("displayName")}</th>
                 <th className="py-2.5 text-start">{tr("quotaDaily")}</th>
+                <th className="py-2.5 text-start">{tr("acceptRepliesLabel")}</th>
                 <th className="py-2.5 text-start">{tr("status")}</th>
                 <th className="py-2.5 text-end">{tr("actions")}</th>
               </tr>
@@ -549,6 +596,20 @@ export function MailAccountsPanel({
                       <td className="py-3 text-xs">{acc.displayName ?? "—"}</td>
                       <td className="py-3 font-mono text-xs">
                         {acc.quotaMb} MB / {acc.dailySendLimit} day
+                      </td>
+                      <td className="py-3">
+                        <button
+                          type="button"
+                          disabled={busyAction === `replies-${acc.id}`}
+                          onClick={() => handleToggleAcceptReplies(acc)}
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer disabled:opacity-60 ${
+                            acc.acceptReplies
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : "bg-slate-500/15 text-slate-600 dark:text-slate-300"
+                          }`}
+                        >
+                          {acc.acceptReplies ? tr("acceptRepliesYes") : tr("acceptRepliesNo")}
+                        </button>
                       </td>
                       <td className="py-3">
                         <button

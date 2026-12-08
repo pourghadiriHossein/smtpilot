@@ -342,6 +342,7 @@ impl MailSendService {
             unsubscribe_url: dto.unsubscribe_url.clone(),
             message_id: message_id.clone(),
             attachments: mime_attachments,
+            accept_replies: account.accept_replies,
         })?;
 
         let (signed_rfc822, dkim_signed) = match (

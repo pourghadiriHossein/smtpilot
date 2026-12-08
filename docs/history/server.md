@@ -1,0 +1,10 @@
+# 📜 تاریخچه تصمیمات: زیرساخت ایمیل سرور (`server_domains`, `server_mail_accounts`, `server_mail_logs`)
+
+## 📅 2026-12-08 — جداسازی کامل دامنه و اکانت ایمیل سرور از مشتریان + BIMI و `accept_replies`
+- **درخواست:** خروج دامنه اصلی سرور، رکوردهای DNS و اکانت سیستمی `noreply@<domain>` از حساب کاربری ادمین به جداول مستقل (`server_domains`, `server_domain_dns_records`, `server_mail_accounts`, `server_mail_logs`)، جلوگیری از ثبت دامنه اصلی سرور توسط کاربران، افزودن فیلد `accept_replies` برای اکانت‌های یک‌طرفه، ایجاد زیرمنوهای تنظیمات سرور در پنل ادمین (با دامنه سرور فقط‌خواندنی)، و تبدیل `favicon.svg` به لوگوی استاندارد BIMI برای دامنه سرور.
+- **تغییرات:**
+  - **دیتابیس:** مایگریشن `20261208000001_CreateServerMailTablesAndAcceptReplies.sql` جداول `server_domains`، `server_domain_dns_records`، `server_mail_accounts` و `server_mail_logs` را ایجاد و ستون `accept_replies` را به `mail_accounts` و `server_mail_accounts` اضافه کرد.
+  - **دامنه و زیرساخت:** موجودیت‌ها و Traitهای مخازن جدید در `smtpilot-domain`، پیاده‌سازی در `PgStore` (`postgres/server_mail.rs`) و `InMemoryStore`، و افزودن هدرهای RFC 3834 (`Auto-Submitted: auto-generated` و `Precedence: bulk`) هنگام `!accept_replies` در `mime_dkim.rs`.
+  - **کاربردی و API:** ایجاد `ServerMailService`، مهاجرت `ServerService` و `AuthService` به استفاده از جداول سرور، مسدودسازی ثبت دامنه سرور توسط کاربران با خطای `422` در `ManagedDomainService`، و ثبت ۸ اندپوینت جدید زیر `/api/v1/server/...` در `controllers/server.rs` (استخراج رجیستری به `100` اندپوینت و `67` مجوز).
+  - **BIMI سرور:** ساخت فایل `frontend/public/bimi-logo.svg` مطابق استاندارد SVG Tiny 1.2 Portable/Secure از روی `favicon.svg` و تولید خودکار رکورد `default._bimi.<domain>` (`TXT`) در `ServerMailService::provision_server_domain`.
+  - **فرانت‌اند:** افزودن `ServerMailPanel.tsx` و زیرمنوی بازشونده تنظیمات سرور در `AdminDashboard.tsx` (دامنه سرور فقط‌خواندنی با بررسی مجدد و خروجی DNS، مدیریت اکانت‌های سرور و ارسال/لاگ ایمیل سرور) و افزودن `acceptReplies` به `MailAccountsPanel.tsx`.

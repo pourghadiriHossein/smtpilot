@@ -25,6 +25,7 @@ mod media;
 pub mod query_builder;
 mod roles;
 mod sending_ips;
+mod server_mail;
 mod servers;
 mod settings;
 mod suppressions;

@@ -18,6 +18,9 @@ This file serves as the definitive architectural reference for any AI agent work
 - `MailAccount` (`mail_accounts`)
 - `MailLog` (`mail_logs`)
 - `Server` (`servers`)
+- `ServerDomain` (`server_domains`, `server_domain_dns_records`)
+- `ServerMailAccount` (`server_mail_accounts`)
+- `ServerMailLog` (`server_mail_logs`)
 - `Media` (`media`)
 
 ## 🚀 API Endpoints (`/api/v1`)
@@ -35,7 +38,7 @@ This file serves as the definitive architectural reference for any AI agent work
 - `Suppressions`: `GET|POST /api/v1/suppressions`, `DELETE /api/v1/suppressions/{id}`
 - `WebhookEndpoints`: `GET|POST /api/v1/webhook-endpoints`, `PATCH|DELETE /api/v1/webhook-endpoints/{id}`
 - `InboundEvents`: `GET|POST /api/v1/inbound-events`
-- `Server`: `GET /api/v1/server/status`, `POST /api/v1/server/setup/admin`, `GET|PATCH /api/v1/server`, `POST /api/v1/server/setup/{domain,verify-dns,issue-ssl,storage,verify-mail,send-verify-email,verify-email}`, `POST /api/v1/server/ssl/renew`, `GET /api/v1/server/mail-check`, `GET /api/v1/media/{id}`
+- `Server`: `GET /api/v1/server/status`, `POST /api/v1/server/setup/admin`, `GET|PATCH /api/v1/server`, `POST /api/v1/server/setup/{domain,verify-dns,issue-ssl,storage,verify-mail,send-verify-email,verify-email}`, `POST /api/v1/server/ssl/renew`, `GET /api/v1/server/mail-check`, `GET /api/v1/server/domain`, `POST /api/v1/server/domain/verify-dns`, `GET|POST /api/v1/server/mail-accounts`, `PATCH|DELETE /api/v1/server/mail-accounts/{id}`, `POST /api/v1/server/mail/send`, `GET /api/v1/server/mail/logs`, `GET /api/v1/media/{id}`
 
 ## 📚 Documentation Map (`docs/`)
 - **Database (`docs/database/`)**:
@@ -54,6 +57,16 @@ This file serves as the definitive architectural reference for any AI agent work
   - [README.md](file:///home/pourghadirihossein/Desktop/smtpilot/docs/history/README.md) (per-entity conversation & decision logs)
 
 ## 📝 Recent Notes & Business Logic
+- **Dedicated Server Mail Infrastructure (`server_domains`, `server_mail_accounts`, `server_mail_logs`), `accept_replies`, & Automatic Server BIMI SVG-P/S (2026-12-08)**:
+  - Added migration `backend/migrations/20261208000001_CreateServerMailTablesAndAcceptReplies.sql` creating `server_domains`, `server_domain_dns_records`, `server_mail_accounts`, and `server_mail_logs`, and adding `accept_replies BOOLEAN NOT NULL DEFAULT true` to both `mail_accounts` and `server_mail_accounts`.
+  - Added domain entities & repositories (`ServerDomain`, `ServerDomainDnsRecord`, `ServerMailAccount`, `ServerMailLog`, `ServerDomainRepository`, `ServerMailAccountRepository`, `ServerMailLogRepository`) in `smtpilot-domain`, implemented in both `PgStore` (`postgres/server_mail.rs`) and `InMemoryStore`.
+  - Added `ServerMailService` (`smtpilot-application/src/server_mail_service.rs`) and migrated `ServerService` & `AuthService` to provision the primary server domain into `server_domains`, auto-create `noreply@<domain>` (`accept_replies = false`, RFC 3834 `Auto-Submitted: auto-generated` + `Precedence: bulk` headers in `mime_dkim.rs`), DKIM-sign and send system OTP emails via `server_mail_accounts`, and record delivery logs in `server_mail_logs`.
+  - Updated `ManagedDomainService::create_user_domain` to reject registration of the primary server domain (`422`), and added `frontend/public/bimi-logo.svg` (BIMI SVG Tiny 1.2 Portable/Secure converted from `favicon.svg`) + automatic `default._bimi.<domain>` `TXT` DNS record (`v=BIMI1; l=https://<domain>/bimi-logo.svg; a=;`) on server domain provisioning.
+  - Added 8 endpoints in `controllers/server.rs` (`GET /api/v1/server/domain`, `POST /api/v1/server/domain/verify-dns`, `GET|POST /api/v1/server/mail-accounts`, `PATCH|DELETE /api/v1/server/mail-accounts/{id}`, `POST /api/v1/server/mail/send`, `GET /api/v1/server/mail/logs`; extracted registries to `100` endpoints and `67` permissions).
+  - Updated frontend (`types/api.ts`, `services/api.ts`, `routing/routes.ts`, `utils/dnsExport.ts`, `messages.json`, `ServerMailPanel.tsx`, `AdminDashboard.tsx`, `ServerSetupWizard.tsx`, `MailAccountsPanel.tsx`) with a collapsible **Server Settings** submenu (`Server & Wizard`, strictly read-only `Server Domain`, `Server Mail Accounts`, `Server Mail & Logs`) and `acceptReplies` support.
+- **Bilingual (`fa` RTL / `en` LTR) Branded HTML OTP Email Templates (`email_templates.json`) (2026-12-08)**:
+  - Added `backend/registries/email_templates.json` and `smtpilot-application/src/email_templates.rs` (`render_otp_email`) rendering responsive, emerald-branded HTML + plain-text OTP emails in Persian (`dir="rtl" lang="fa"`) or English (`dir="ltr" lang="en"`) for `verify_email`, `forgot_password`, and `change_password`.
+  - Threaded `Language` from `Accept-Language` header in `controllers/auth.rs` & `controllers/server.rs` through `ServerService` and `AuthService::issue_email_otp`, and updated `frontend/src/services/api.ts` to send `Accept-Language` matching `localStorage.smtpilot_lang`.
 - **Auto-Provision `noreply@<domain>` Mailbox, Logged OTP Delivery & User State Refresh (2026-12-08)**:
   - Injected `MailAccountRepository` into `ServerService` (`server_service.rs`, `state.rs`) so Step 3 (`setup_verify_dns`) idempotently creates `noreply@<domain>` (`display_name = "SMTPilot"`, password `"123456"`, `quota_mb = 1024`, `daily_send_limit = 500`, `status = Active`).
   - Injected `MailAccountRepository` and `MailLogRepository` into `AuthService` (`auth_service.rs`, `state.rs`) so OTP emails send through the `noreply@<domain>` mailbox with DKIM signing and persist `MailLog` entries in `mail_logs`.

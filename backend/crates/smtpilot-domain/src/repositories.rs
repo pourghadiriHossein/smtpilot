@@ -2,10 +2,11 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::entities::{
-    AdminBootstrapInput, AdminBootstrapResult, DomainDnsRecord, EndpointSyncItem,
+    AdminBootstrapInput, AdminBootstrapResult, Code, DomainDnsRecord, EndpointSyncItem,
     EndpointWithPermissions, InboundEvent, IpPool, MailAccount, MailLog, ManagedDomain, Media,
-    PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingIp, Server, Setting,
-    SettingSeedItem, Suppression, User, WebhookEndpoint, Code,
+    PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingIp, Server, ServerDomain,
+    ServerDomainDnsRecord, ServerMailAccount, ServerMailLog, Setting, SettingSeedItem, Suppression,
+    User, WebhookEndpoint,
 };
 use crate::enums::{CodePurpose, SettingCategory};
 use crate::error::AppError;
@@ -192,6 +193,51 @@ pub trait MailLogRepository: Send + Sync {
 pub trait ServerRepository: Send + Sync {
     async fn get_active(&self) -> Result<Option<Server>, AppError>;
     async fn save(&self, server: Server) -> Result<Server, AppError>;
+}
+
+#[async_trait]
+pub trait ServerDomainRepository: Send + Sync {
+    async fn get_active(&self) -> Result<Option<ServerDomain>, AppError>;
+    async fn find_active_by_name(&self, domain: &str) -> Result<Option<ServerDomain>, AppError>;
+    async fn save_domain(&self, domain: ServerDomain) -> Result<ServerDomain, AppError>;
+    async fn list_dns_records(
+        &self,
+        server_domain_id: Uuid,
+        trash: TrashFilter,
+    ) -> Result<Vec<ServerDomainDnsRecord>, AppError>;
+    async fn replace_dns_records(
+        &self,
+        server_domain_id: Uuid,
+        records: Vec<ServerDomainDnsRecord>,
+    ) -> Result<Vec<ServerDomainDnsRecord>, AppError>;
+    async fn save_dns_record(
+        &self,
+        record: ServerDomainDnsRecord,
+    ) -> Result<ServerDomainDnsRecord, AppError>;
+}
+
+#[async_trait]
+pub trait ServerMailAccountRepository: Send + Sync {
+    async fn list(
+        &self,
+        server_domain_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<ServerMailAccount>, AppError>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<ServerMailAccount>, AppError>;
+    async fn find_active_by_email(&self, email: &str) -> Result<Option<ServerMailAccount>, AppError>;
+    async fn save(&self, account: ServerMailAccount) -> Result<ServerMailAccount, AppError>;
+    async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError>;
+}
+
+#[async_trait]
+pub trait ServerMailLogRepository: Send + Sync {
+    async fn list(
+        &self,
+        server_mail_account_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<ServerMailLog>, AppError>;
+    async fn count_sent_today(&self, server_mail_account_id: Uuid) -> Result<i64, AppError>;
+    async fn save(&self, log: ServerMailLog) -> Result<ServerMailLog, AppError>;
 }
 
 #[async_trait]

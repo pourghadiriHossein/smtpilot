@@ -6,10 +6,10 @@ use uuid::Uuid;
 
 use smtpilot_domain::{
     apply_nullable, AppError, Code, CodePurpose, CodeRepository, CodeStatus, CodeType,
-    DispatchPayload, DkimSigner, Language, MailAccountRepository, MailLog, MailLogRepository,
-    MailLogStatus, MailTransport, ManagedDomainRepository, MimeComposeInput, MimeComposer,
-    PasswordHasher, PatchField, ServerRepository, ServerStatus, SettingRepository, TokenService,
-    User, UserRepository, UserStatus, UserWithAccess,
+    DispatchPayload, DkimSigner, Language, MailLogStatus, MailTransport, MimeComposeInput,
+    MimeComposer, PasswordHasher, PatchField, ServerDomainRepository, ServerMailAccountRepository,
+    ServerMailLog, ServerMailLogRepository, ServerRepository, ServerStatus, SettingRepository,
+    TokenService, User, UserRepository, UserStatus, UserWithAccess,
 };
 
 use crate::dtos::{ChangeOwnPasswordDto, ResetPasswordDto, UpdateProfileDto};
@@ -39,9 +39,9 @@ pub struct AuthService {
     settings: Arc<dyn SettingRepository>,
     servers: Arc<dyn ServerRepository>,
     codes: Arc<dyn CodeRepository>,
-    domains: Arc<dyn ManagedDomainRepository>,
-    mail_accounts: Arc<dyn MailAccountRepository>,
-    mail_logs: Arc<dyn MailLogRepository>,
+    server_domains: Arc<dyn ServerDomainRepository>,
+    server_mail_accounts: Arc<dyn ServerMailAccountRepository>,
+    server_mail_logs: Arc<dyn ServerMailLogRepository>,
     dkim: Arc<dyn DkimSigner>,
     composer: Arc<dyn MimeComposer>,
     transport: Arc<dyn MailTransport>,
@@ -56,9 +56,9 @@ impl AuthService {
         settings: Arc<dyn SettingRepository>,
         servers: Arc<dyn ServerRepository>,
         codes: Arc<dyn CodeRepository>,
-        domains: Arc<dyn ManagedDomainRepository>,
-        mail_accounts: Arc<dyn MailAccountRepository>,
-        mail_logs: Arc<dyn MailLogRepository>,
+        server_domains: Arc<dyn ServerDomainRepository>,
+        server_mail_accounts: Arc<dyn ServerMailAccountRepository>,
+        server_mail_logs: Arc<dyn ServerMailLogRepository>,
         dkim: Arc<dyn DkimSigner>,
         composer: Arc<dyn MimeComposer>,
         transport: Arc<dyn MailTransport>,
@@ -70,9 +70,9 @@ impl AuthService {
             settings,
             servers,
             codes,
-            domains,
-            mail_accounts,
-            mail_logs,
+            server_domains,
+            server_mail_accounts,
+            server_mail_logs,
             dkim,
             composer,
             transport,
@@ -231,8 +231,7 @@ impl AuthService {
         &self,
         user: &User,
         purpose: CodePurpose,
-        subject: &str,
-        html_intro: &str,
+        language: Language,
         reset_link: Option<&str>,
     ) -> Result<OtpSendResult, AppError> {
         let email = user
@@ -273,7 +272,7 @@ impl AuthService {
             user_id: Some(user.id),
             destination: email.clone(),
             ip: None,
-            language: Language::En,
+            language,
             code_type: CodeType::Email,
             purpose,
             value: value.clone(),
@@ -285,17 +284,6 @@ impl AuthService {
             deleted_at: None,
         };
         self.codes.save(code).await?;
-
-        let link_html = reset_link
-            .map(|u| format!("<p><a href=\"{u}\">Reset Password Link</a></p>"))
-            .unwrap_or_default();
-        let html_body = format!(
-            "<p>{html_intro}</p><p>Code: <strong>{value}</strong> (valid for {expiry_mins} minutes)</p>{link_html}"
-        );
-        let text_body = match reset_link {
-            Some(u) => format!("{html_intro}\nCode: {value} (valid for {expiry_mins} minutes)\nLink: {u}"),
-            None => format!("{html_intro}\nCode: {value} (valid for {expiry_mins} minutes)"),
-        };
 
         let server = self.servers.get_active().await.ok().flatten();
         let domain = server
@@ -312,9 +300,20 @@ impl AuthService {
             .and_then(|s| s.ipv4.as_deref())
             .unwrap_or("127.0.0.1")
             .to_string();
+        let rendered = crate::email_templates::render_otp_email(
+            purpose,
+            language,
+            domain,
+            &value,
+            expiry_mins,
+            reset_link,
+        );
+        let subject = rendered.subject;
+        let html_body = rendered.html;
+        let text_body = rendered.text;
         let from_email = format!("noreply@{domain}");
         let noreply_account = self
-            .mail_accounts
+            .server_mail_accounts
             .find_active_by_email(&from_email)
             .await
             .ok()
@@ -328,24 +327,28 @@ impl AuthService {
             .and_then(|a| a.display_name.clone())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "SMTPilot".to_string());
+        let accept_replies = noreply_account
+            .as_ref()
+            .is_some_and(|a| a.accept_replies);
         let msg_id = format!("<{}@{domain}>", Uuid::new_v4());
 
         if let Ok(composed) = self.composer.compose(&MimeComposeInput {
             from_name: Some(effective_name),
             from_email: effective_from.clone(),
             to_email: email.clone(),
-            subject: subject.to_string(),
+            subject: subject.clone(),
             html_body: Some(html_body.clone()),
             text_body: Some(text_body.clone()),
             unsubscribe_url: None,
             message_id: msg_id.clone(),
             attachments: Vec::new(),
+            accept_replies,
         }) {
             let mut signed_rfc822 = composed.raw_rfc822;
             let mut dkim_signed = false;
-            if let Ok(Some(managed_domain)) = self.domains.find_active_domain_by_name(domain).await {
-                if let Some(ref private_key) = managed_domain.dkim_private_key {
-                    let selector = managed_domain
+            if let Ok(Some(server_domain)) = self.server_domains.find_active_by_name(domain).await {
+                if let Some(ref private_key) = server_domain.dkim_private_key {
+                    let selector = server_domain
                         .dkim_selector
                         .as_deref()
                         .unwrap_or("smtpilot1");
@@ -382,15 +385,14 @@ impl AuthService {
                 };
                 let log_now = Utc::now();
                 let _ = self
-                    .mail_logs
-                    .save(MailLog {
+                    .server_mail_logs
+                    .save(ServerMailLog {
                         id: Uuid::new_v4(),
-                        mail_account_id: account.id,
-                        domain_id: account.domain_id,
-                        user_id: account.user_id,
+                        server_mail_account_id: account.id,
+                        server_domain_id: account.server_domain_id,
                         from_email: effective_from,
                         to_email: email.clone(),
-                        subject: subject.to_string(),
+                        subject: subject.clone(),
                         body_text: Some(text_body),
                         body_html: Some(html_body),
                         message_id: msg_id,
@@ -429,7 +431,11 @@ impl AuthService {
             .and_then(|c| c.expired_at)
     }
 
-    pub async fn send_verify_email(&self, user_id: Uuid) -> Result<OtpSendResult, AppError> {
+    pub async fn send_verify_email(
+        &self,
+        user_id: Uuid,
+        language: Language,
+    ) -> Result<OtpSendResult, AppError> {
         let user = self
             .users
             .find_active_by_id(user_id)
@@ -441,14 +447,8 @@ impl AuthService {
                 "Email address is already verified.",
             ));
         }
-        self.issue_email_otp(
-            &user,
-            CodePurpose::VerifyEmail,
-            "Verify your SMTPilot email",
-            "Use the code below to verify your email address:",
-            None,
-        )
-        .await
+        self.issue_email_otp(&user, CodePurpose::VerifyEmail, language, None)
+            .await
     }
 
     pub async fn verify_email(&self, user_id: Uuid, code_val: &str) -> Result<UserWithAccess, AppError> {
@@ -490,7 +490,11 @@ impl AuthService {
         })
     }
 
-    pub async fn forgot_password(&self, email: &str) -> Result<OtpSendResult, AppError> {
+    pub async fn forgot_password(
+        &self,
+        email: &str,
+        language: Language,
+    ) -> Result<OtpSendResult, AppError> {
         let trimmed = email.trim().to_lowercase();
         if !Self::is_valid_email(&trimmed) {
             return Err(AppError::validation_single(
@@ -543,8 +547,7 @@ impl AuthService {
         self.issue_email_otp(
             &user,
             CodePurpose::ResetPassword,
-            "SMTPilot Password Reset",
-            "Use the verification code below (or open the reset link) to reset your password:",
+            language,
             Some(&reset_url_prefix),
         )
         .await
@@ -608,6 +611,7 @@ impl AuthService {
     pub async fn request_password_change_code(
         &self,
         user_id: Uuid,
+        language: Language,
     ) -> Result<OtpSendResult, AppError> {
         let user = self
             .users
@@ -620,14 +624,8 @@ impl AuthService {
                 "Please verify your email address before changing your password.",
             ));
         }
-        self.issue_email_otp(
-            &user,
-            CodePurpose::ResetPassword,
-            "SMTPilot Password Change Verification",
-            "Use the code below to confirm your password change:",
-            None,
-        )
-        .await
+        self.issue_email_otp(&user, CodePurpose::ResetPassword, language, None)
+            .await
     }
 
     pub async fn me(&self, user_id: Uuid) -> Result<UserWithAccess, AppError> {

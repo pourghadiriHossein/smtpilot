@@ -39,11 +39,27 @@ pub async fn login(
     Ok(ok_response("Authenticated successfully.", json!(result)))
 }
 
+fn resolve_request_language(headers: &axum::http::HeaderMap) -> smtpilot_domain::Language {
+    let raw = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("en")
+        .trim()
+        .to_ascii_lowercase();
+    if raw.starts_with("fa") {
+        smtpilot_domain::Language::Fa
+    } else {
+        smtpilot_domain::Language::En
+    }
+}
+
 pub async fn forgot_password(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(dto): Json<ForgotPasswordDto>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
-    let result = state.auth.forgot_password(&dto.email).await?;
+    let lang = resolve_request_language(&headers);
+    let result = state.auth.forgot_password(&dto.email, lang).await?;
     Ok(ok_response(
         "Password reset code sent to your verified email.",
         json!(result),
@@ -60,11 +76,13 @@ pub async fn reset_password(
 
 pub async fn send_verify_email(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Extension(subject): Extension<AuthenticatedSubject>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
     let user_id = Uuid::parse_str(&subject.subject_id)
         .map_err(|_| HttpError(AppError::Unauthorized("Invalid user session.".to_string())))?;
-    let result = state.auth.send_verify_email(user_id).await?;
+    let lang = resolve_request_language(&headers);
+    let result = state.auth.send_verify_email(user_id, lang).await?;
     Ok(ok_response(
         "Verification code sent to your email.",
         json!(result),
@@ -87,11 +105,13 @@ pub async fn verify_email(
 
 pub async fn request_password_change_code(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Extension(subject): Extension<AuthenticatedSubject>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
     let user_id = Uuid::parse_str(&subject.subject_id)
         .map_err(|_| HttpError(AppError::Unauthorized("Invalid user session.".to_string())))?;
-    let result = state.auth.request_password_change_code(user_id).await?;
+    let lang = resolve_request_language(&headers);
+    let result = state.auth.request_password_change_code(user_id, lang).await?;
     Ok(ok_response(
         "Password change verification code sent to your email.",
         json!(result),

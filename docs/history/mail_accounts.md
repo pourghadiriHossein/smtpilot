@@ -8,3 +8,9 @@
   - **کاربردی:** ایجاد `MailAccountService` با اعتبارسنجی `localPart`، اجبار هر دو شرط `admin_permit` و `dns_status == verified`، به‌روزرسانی جزئی سه‌حالته `PatchField<T>` و حذف نرم مستقیم (`204`/`404`).
   - **API:** ثبت ۹ اندپوینت در `controllers/mail_accounts.rs` زیر سرویس `mail` (پنل مدیریت با ACL و پنل کاربری Self-Service محدود به مالک).
   - **فرانت‌اند:** ایجاد `MailAccountsPanel.tsx` با جدول استاندارد ۱۰تایی، فیلتر `LIKE`، تغییر رمز/وضعیت و نمایش اطلاعات اتصال `SMTP`/`IMAP`/`POP3` در هر دو پنل مدیریت و کاربری.
+
+---
+
+## 📅 2026-12-08 — افزودن قابلیت `accept_replies` به اکانت‌های ایمیل
+- **درخواست:** مشخص کردن اینکه هر اکانت ایمیل پاسخ‌پذیر هست یا یک‌طرفه (مانند `noreply`).
+- **تغییرات:** افزودن ستون `accept_replies` به `mail_accounts` (و `server_mail_accounts`) در مایگریشن `20261208000001`، پشتیبانی سه‌حالته `PatchField<bool>` در `MailAccountService` و `ServerMailService`، افزودن هدرهای `Auto-Submitted: auto-generated` و `Precedence: bulk` در `mime_dkim.rs` برای حساب‌های `accept_replies = false`، و افزودن چک‌باکس/دکمه وضعیت در `MailAccountsPanel.tsx` و `ServerMailPanel.tsx`.

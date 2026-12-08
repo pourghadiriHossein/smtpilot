@@ -12,9 +12,11 @@ use smtpilot_domain::{
     IpPoolRepository, MailAccount, MailAccountRepository, MailLog, MailLogRepository,
     MailLogStatus, ManagedDomain, ManagedDomainRepository, Media, MediaRepository,
     PermissionRecord, PermissionRepository, PermissionSyncItem, Role, RoleRepository, RoleSyncItem,
-    SendingIp, SendingIpRepository, Server, ServerRepository, Setting, SettingCategory,
-    SettingRepository, SettingSeedItem, Suppression, SuppressionRepository, TrashFilter, User,
-    UserRepository, UserStatus, WebhookEndpoint, WebhookEndpointRepository,
+    SendingIp, SendingIpRepository, Server, ServerDomain, ServerDomainDnsRecord,
+    ServerDomainRepository, ServerMailAccount, ServerMailAccountRepository, ServerMailLog,
+    ServerMailLogRepository, ServerRepository, Setting, SettingCategory, SettingRepository,
+    SettingSeedItem, Suppression, SuppressionRepository, TrashFilter, User, UserRepository,
+    UserStatus, WebhookEndpoint, WebhookEndpointRepository,
 };
 
 use crate::demo_seed::build_demo_dataset;
@@ -40,6 +42,10 @@ struct StoreData {
     mail_accounts: HashMap<Uuid, MailAccount>,
     mail_logs: HashMap<Uuid, MailLog>,
     server: Option<Server>,
+    server_domains: HashMap<Uuid, ServerDomain>,
+    server_domain_dns_records: HashMap<Uuid, ServerDomainDnsRecord>,
+    server_mail_accounts: HashMap<Uuid, ServerMailAccount>,
+    server_mail_logs: HashMap<Uuid, ServerMailLog>,
     media: HashMap<Uuid, Media>,
     codes: HashMap<Uuid, Code>,
 }
@@ -1239,5 +1245,211 @@ impl CodeRepository for InMemoryStore {
         let mut guard = self.inner.write().await;
         guard.codes.insert(code.id, code.clone());
         Ok(code)
+    }
+}
+
+#[async_trait]
+impl ServerDomainRepository for InMemoryStore {
+    async fn get_active(&self) -> Result<Option<ServerDomain>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<ServerDomain> = guard
+            .server_domains
+            .values()
+            .filter(|d| d.deleted_at.is_none())
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        Ok(items.into_iter().next())
+    }
+
+    async fn find_active_by_name(&self, domain: &str) -> Result<Option<ServerDomain>, AppError> {
+        let normalized = domain.trim().trim_end_matches('.').to_lowercase();
+        let guard = self.inner.read().await;
+        Ok(guard
+            .server_domains
+            .values()
+            .find(|d| d.deleted_at.is_none() && d.domain.to_lowercase() == normalized)
+            .cloned())
+    }
+
+    async fn save_domain(&self, mut domain: ServerDomain) -> Result<ServerDomain, AppError> {
+        domain.domain = domain.domain.trim().trim_end_matches('.').to_lowercase();
+        let mut guard = self.inner.write().await;
+        guard.server_domains.insert(domain.id, domain.clone());
+        Ok(domain)
+    }
+
+    async fn list_dns_records(
+        &self,
+        server_domain_id: Uuid,
+        trash: TrashFilter,
+    ) -> Result<Vec<ServerDomainDnsRecord>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<ServerDomainDnsRecord> = guard
+            .server_domain_dns_records
+            .values()
+            .filter(|r| {
+                r.server_domain_id == server_domain_id
+                    && match trash {
+                        TrashFilter::ActiveOnly => r.deleted_at.is_none(),
+                        TrashFilter::TrashOnly => r.deleted_at.is_some(),
+                        TrashFilter::All => true,
+                    }
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        Ok(items)
+    }
+
+    async fn replace_dns_records(
+        &self,
+        server_domain_id: Uuid,
+        records: Vec<ServerDomainDnsRecord>,
+    ) -> Result<Vec<ServerDomainDnsRecord>, AppError> {
+        let mut guard = self.inner.write().await;
+        let now = Utc::now();
+        for r in guard.server_domain_dns_records.values_mut() {
+            if r.server_domain_id == server_domain_id && r.deleted_at.is_none() {
+                r.deleted_at = Some(now);
+                r.updated_at = now;
+            }
+        }
+        let mut saved = Vec::with_capacity(records.len());
+        for mut rec in records {
+            rec.server_domain_id = server_domain_id;
+            guard
+                .server_domain_dns_records
+                .insert(rec.id, rec.clone());
+            saved.push(rec);
+        }
+        Ok(saved)
+    }
+
+    async fn save_dns_record(
+        &self,
+        record: ServerDomainDnsRecord,
+    ) -> Result<ServerDomainDnsRecord, AppError> {
+        let mut guard = self.inner.write().await;
+        guard
+            .server_domain_dns_records
+            .insert(record.id, record.clone());
+        Ok(record)
+    }
+}
+
+#[async_trait]
+impl ServerMailAccountRepository for InMemoryStore {
+    async fn list(
+        &self,
+        server_domain_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<ServerMailAccount>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<ServerMailAccount> = guard
+            .server_mail_accounts
+            .values()
+            .filter(|a| {
+                (match trash {
+                    TrashFilter::ActiveOnly => a.deleted_at.is_none(),
+                    TrashFilter::TrashOnly => a.deleted_at.is_some(),
+                    TrashFilter::All => true,
+                }) && server_domain_id.is_none_or(|did| a.server_domain_id == did)
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<ServerMailAccount>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .server_mail_accounts
+            .get(&id)
+            .filter(|a| a.deleted_at.is_none())
+            .cloned())
+    }
+
+    async fn find_active_by_email(
+        &self,
+        email: &str,
+    ) -> Result<Option<ServerMailAccount>, AppError> {
+        let normalized = email.trim().to_lowercase();
+        let guard = self.inner.read().await;
+        Ok(guard
+            .server_mail_accounts
+            .values()
+            .find(|a| a.deleted_at.is_none() && a.email.to_lowercase() == normalized)
+            .cloned())
+    }
+
+    async fn save(&self, mut account: ServerMailAccount) -> Result<ServerMailAccount, AppError> {
+        account.local_part = account.local_part.trim().to_lowercase();
+        account.email = account.email.trim().to_lowercase();
+        let mut guard = self.inner.write().await;
+        guard
+            .server_mail_accounts
+            .insert(account.id, account.clone());
+        Ok(account)
+    }
+
+    async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError> {
+        let mut guard = self.inner.write().await;
+        if let Some(a) = guard.server_mail_accounts.get_mut(&id) {
+            if a.deleted_at.is_none() {
+                let now = Utc::now();
+                a.deleted_at = Some(now);
+                a.updated_at = now;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl ServerMailLogRepository for InMemoryStore {
+    async fn list(
+        &self,
+        server_mail_account_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<ServerMailLog>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<ServerMailLog> = guard
+            .server_mail_logs
+            .values()
+            .filter(|l| {
+                (match trash {
+                    TrashFilter::ActiveOnly => l.deleted_at.is_none(),
+                    TrashFilter::TrashOnly => l.deleted_at.is_some(),
+                    TrashFilter::All => true,
+                }) && server_mail_account_id.is_none_or(|aid| l.server_mail_account_id == aid)
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn count_sent_today(&self, server_mail_account_id: Uuid) -> Result<i64, AppError> {
+        let guard = self.inner.read().await;
+        let today = Utc::now().date_naive();
+        let count = guard
+            .server_mail_logs
+            .values()
+            .filter(|l| {
+                l.deleted_at.is_none()
+                    && l.server_mail_account_id == server_mail_account_id
+                    && l.created_at.date_naive() == today
+            })
+            .count();
+        Ok(count as i64)
+    }
+
+    async fn save(&self, log: ServerMailLog) -> Result<ServerMailLog, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.server_mail_logs.insert(log.id, log.clone());
+        Ok(log)
     }
 }

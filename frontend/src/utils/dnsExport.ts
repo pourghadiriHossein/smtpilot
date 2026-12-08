@@ -1,4 +1,6 @@
-import type { DomainDnsRecord } from "../types/api";
+import type { DomainDnsRecord, ServerDomainDnsRecord } from "../types/api";
+
+export type ExportableDnsRecord = DomainDnsRecord | ServerDomainDnsRecord;
 
 export type DnsExportFormat = "plain" | "cloudflare" | "arvancloud";
 
@@ -45,7 +47,7 @@ function formatBindTxt(value: string): string {
   return chunks.join(" ");
 }
 
-function formatBindRdata(rec: DomainDnsRecord): string {
+function formatBindRdata(rec: ExportableDnsRecord): string {
   const rType = rec.type.toUpperCase();
   const rawVal = (rec.value ?? "").trim();
 
@@ -67,7 +69,7 @@ function formatBindRdata(rec: DomainDnsRecord): string {
 
 function buildBindZoneContent(
   domain: string,
-  records: DomainDnsRecord[],
+  records: ExportableDnsRecord[],
   provider: "cloudflare" | "arvancloud"
 ): string {
   const originFqdn = ensureTrailingDot(domain);
@@ -101,7 +103,7 @@ function buildBindZoneContent(
   return `${lines.join("\n")}\n`;
 }
 
-function buildPlainTextContent(domain: string, records: DomainDnsRecord[]): string {
+function buildPlainTextContent(domain: string, records: ExportableDnsRecord[]): string {
   const lines: string[] = [
     `; DNS Records for ${domain}`,
     `; Exported at ${new Date().toISOString()}`,
@@ -124,7 +126,7 @@ function buildPlainTextContent(domain: string, records: DomainDnsRecord[]): stri
 
 export function buildDnsExport(
   domain: string,
-  records: DomainDnsRecord[],
+  records: ExportableDnsRecord[],
   format: DnsExportFormat
 ): DnsExportResult {
   if (format === "cloudflare") {

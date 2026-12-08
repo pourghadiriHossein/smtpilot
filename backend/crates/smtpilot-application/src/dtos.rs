@@ -289,6 +289,10 @@ pub struct UpdateManagedDomainDto {
     pub status: PatchField<ManagedDomainStatus>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateMailAccountDto {
@@ -298,6 +302,8 @@ pub struct CreateMailAccountDto {
     pub password: String,
     pub quota_mb: Option<i32>,
     pub daily_send_limit: Option<i32>,
+    #[serde(default = "default_true")]
+    pub accept_replies: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -312,7 +318,50 @@ pub struct UpdateMailAccountDto {
     #[serde(default)]
     pub daily_send_limit: PatchField<i32>,
     #[serde(default)]
+    pub accept_replies: PatchField<bool>,
+    #[serde(default)]
     pub status: PatchField<MailAccountStatus>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateServerMailAccountDto {
+    pub local_part: String,
+    pub display_name: Option<String>,
+    pub password: String,
+    pub quota_mb: Option<i32>,
+    pub daily_send_limit: Option<i32>,
+    #[serde(default = "default_true")]
+    pub accept_replies: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateServerMailAccountDto {
+    #[serde(default)]
+    pub display_name: PatchField<String>,
+    #[serde(default)]
+    pub password: PatchField<String>,
+    #[serde(default)]
+    pub quota_mb: PatchField<i32>,
+    #[serde(default)]
+    pub daily_send_limit: PatchField<i32>,
+    #[serde(default)]
+    pub accept_replies: PatchField<bool>,
+    #[serde(default)]
+    pub status: PatchField<MailAccountStatus>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendServerMailDto {
+    pub server_mail_account_id: Uuid,
+    pub to_email: String,
+    pub subject: String,
+    #[serde(default)]
+    pub html_body: Option<String>,
+    #[serde(default)]
+    pub text_body: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

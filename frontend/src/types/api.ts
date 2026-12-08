@@ -301,6 +301,7 @@ export interface MailAccount {
   displayName: string | null;
   quotaMb: number;
   dailySendLimit: number;
+  acceptReplies: boolean;
   status: "active" | "suspended";
   lastLoginAt: string | null;
   createdAt: string;
@@ -312,6 +313,70 @@ export interface MailLog {
   mailAccountId: string;
   domainId: string;
   userId: string;
+  fromEmail: string;
+  toEmail: string;
+  subject: string;
+  bodyText: string | null;
+  bodyHtml: string | null;
+  messageId: string;
+  dkimSigned: boolean;
+  status: "queued" | "dry_run" | "delivered" | "failed";
+  smtpResponse: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ServerDomain {
+  id: string;
+  domain: string;
+  sslStatus: string;
+  privkeyPath: string | null;
+  fullchainPath: string | null;
+  status: "pending" | "active" | "suspended";
+  adminPermit: boolean;
+  meta: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ServerDomainDnsRecord {
+  id: string;
+  serverDomainId: string;
+  type: string;
+  name: string;
+  value: string;
+  ttl: number;
+  priority: number | null;
+  purpose: string | null;
+  verificationStatus: "pending" | "verified" | "failed" | string;
+  verifiedAt: string | null;
+  lastCheckedAt: string | null;
+  isProxied: boolean;
+  providerRecordId: string | null;
+  meta: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ServerMailAccount {
+  id: string;
+  serverDomainId: string;
+  localPart: string;
+  email: string;
+  displayName: string | null;
+  quotaMb: number;
+  dailySendLimit: number;
+  acceptReplies: boolean;
+  status: "active" | "suspended";
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ServerMailLog {
+  id: string;
+  serverMailAccountId: string;
+  serverDomainId: string;
   fromEmail: string;
   toEmail: string;
   subject: string;

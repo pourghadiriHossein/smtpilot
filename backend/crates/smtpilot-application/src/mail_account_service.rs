@@ -200,6 +200,7 @@ impl MailAccountService {
             password_hash,
             quota_mb,
             daily_send_limit,
+            accept_replies: dto.accept_replies,
             status: MailAccountStatus::Active,
             last_login_at: None,
             created_at: now,
@@ -222,6 +223,7 @@ impl MailAccountService {
         validate_not_null_when_specified(&dto.password, "password", &mut errors);
         validate_not_null_when_specified(&dto.quota_mb, "quotaMb", &mut errors);
         validate_not_null_when_specified(&dto.daily_send_limit, "dailySendLimit", &mut errors);
+        validate_not_null_when_specified(&dto.accept_replies, "acceptReplies", &mut errors);
         validate_not_null_when_specified(&dto.status, "status", &mut errors);
         if !errors.is_empty() {
             return Err(AppError::Validation(errors));
@@ -278,6 +280,10 @@ impl MailAccountService {
             if apply_required(&mut account.daily_send_limit, &PatchField::Value(limit)) {
                 changed = true;
             }
+        }
+
+        if apply_required(&mut account.accept_replies, &dto.accept_replies) {
+            changed = true;
         }
 
         if apply_required(&mut account.status, &dto.status) {

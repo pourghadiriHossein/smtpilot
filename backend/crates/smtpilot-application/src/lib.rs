@@ -2,10 +2,12 @@ pub mod ags_access_service;
 pub mod auth_service;
 pub mod dtos;
 pub mod email_service;
+pub mod email_templates;
 pub mod ip_service;
 pub mod mail_account_service;
 pub mod mail_send_service;
 pub mod managed_domain_service;
+pub mod server_mail_service;
 pub mod server_service;
 pub mod setting_service;
 
@@ -23,6 +25,9 @@ pub use mail_send_service::{MailLogListFilter, MailSendResult, MailSendService};
 pub use managed_domain_service::{
     DnsRecordListFilter, ManagedDomainListFilter, ManagedDomainService, MediaUploadResult,
     ResolvedMedia, SwitchToDomainResult, VerifyDomainDnsResult,
+};
+pub use server_mail_service::{
+    ServerMailSendResult, ServerMailService, VerifyServerDomainDnsResult,
 };
 pub use server_service::{
     MailReadinessReport, ServerPublicStatus, ServerService, ServerSetupSteps,

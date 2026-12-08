@@ -288,6 +288,7 @@
 | `password_hash` | هش Argon2 رمز عبور برای احراز هویت `SMTP`/`IMAP`/`POP3` (در JSON برگردانده نمی‌شود) |
 | `quota_mb` | سهمیه فضای صندوق بر حسب مگابایت (`> 0`، پیش‌فرض `1024`) |
 | `daily_send_limit` | سقف ارسال روزانه (`> 0`، پیش‌فرض `500`) |
+| `accept_replies` | آیا صندوق ایمیل پاسخ‌پذیر است (بولین، پیش‌فرض `true`؛ برای حساب‌های یک‌طرفه `false`) |
 | `status` | وضعیت اکانت (`active`, `suspended`) |
 | `last_login_at` | زمان آخرین ورود (اختیاری) |
 | `created_at` | زمان ایجاد |
@@ -362,3 +363,79 @@
 | `created_at` | زمان ایجاد |
 | `updated_at` | زمان آخرین ویرایش |
 | `deleted_at` | زمان حذف نرم (Soft Delete) |
+
+---
+
+### 🗄️ جدول: `server_domains` (جدول اختصاصی دامنه سرور)
+**هدف:** جداسازی دامنه اصلی زیرساخت سرور و ارسال ایمیل‌های سیستمی (`OTP`) از جدول دامنه‌های مشتریان (`domains`) همراه با پیکربندی DKIM و BIMI (`20261208000001`).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `domain` | نام دامنه با حروف کوچک (یکتا بین رکوردهای فعال) |
+| `ssl_status` | وضعیت گواهی SSL (`pending`, `active`, `failed`) |
+| `privkey_path` | مسیر فایل کلید خصوصی SSL (اختیاری) |
+| `fullchain_path` | مسیر فایل زنجیره گواهی SSL (اختیاری) |
+| `dkim_selector` | سلکتور DKIM دامنه سرور (اختیاری) |
+| `dkim_public_key` | کلید عمومی DKIM برای رکورد TXT (اختیاری) |
+| `dkim_private_key` | کلید خصوصی RSA برای امضای DKIM (در خروجی JSON برگردانده نمی‌شود) |
+| `mx_verified`, `spf_verified`, `dkim_verified`, `dmarc_verified` | وضعیت تایید رکوردهای DNS |
+| `dns_status` | وضعیت کلی DNS (`pending`, `partial`, `verified`) |
+| `last_dns_checked_at` | زمان آخرین بررسی DNS (اختیاری) |
+| `status` | وضعیت دامنه (`active`, `inactive`) |
+| `admin_permit` | مجوز ارسال (پیش‌فرض `true`) |
+| `meta` | متادیتای JSONB (شامل `role` و `bimiLogoUrl`) |
+| `created_at`, `updated_at`, `deleted_at` | زمان ایجاد، ویرایش و حذف نرم |
+
+---
+
+### 🗄️ جدول: `server_domain_dns_records`
+**هدف:** نگهداری رکوردهای DNS موردنیاز دامنه سرور (شامل `A`, `AAAA`, `MX`, `SPF`, `DKIM`, `DMARC`, `BIMI`) به صورت فقط‌خواندنی در پنل مدیریت (`20261208000001`).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `server_domain_id` | کلید خارجی به `server_domains(id)` |
+| `type` | نوع استاندارد DNS (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `PTR`, `SRV`, `CAA`) |
+| `name` | نام رکورد DNS |
+| `value` | مقدار رکورد DNS |
+| `ttl` | زمان کش بر حسب ثانیه (پیش‌فرض `3600`) |
+| `priority`, `purpose` | اولویت و کاربرد رکورد (مثل `bimi`, `dkim`, `spf_root`) |
+| `verification_status` | وضعیت تایید (`pending`, `verified`, `failed`) |
+| `verified_at`, `last_checked_at` | زمان تایید و آخرین بررسی |
+| `is_proxied`, `provider_record_id`, `meta` | تنظیمات پروکسی و متادیتای JSONB |
+| `created_at`, `updated_at`, `deleted_at` | زمان ایجاد، ویرایش و حذف نرم |
+
+---
+
+### 🗄️ جدول: `server_mail_accounts`
+**هدف:** نگهداری صندوق‌های ایمیل اختصاصی سرور (مانند `noreply@<domain>`) مستقل از اکانت‌های کاربران (`20261208000001`).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `server_domain_id` | کلید خارجی به `server_domains(id)` |
+| `local_part`, `email` | بخش محلی و آدرس کامل ایمیل با حروف کوچک (یکتا بین رکوردهای فعال) |
+| `display_name` | نام نمایشی فرستنده (اختیاری) |
+| `password_hash` | هش Argon2 رمز عبور (در خروجی JSON حذف می‌شود) |
+| `quota_mb`, `daily_send_limit` | سهمیه صندوق (MB) و سقف ارسال روزانه |
+| `accept_replies` | آیا حساب پاسخ‌پذیر است (پیش‌فرض `true`؛ برای `noreply` مقدار `false`) |
+| `status` | وضعیت حساب (`active`, `suspended`) |
+| `last_login_at` | زمان آخرین ورود |
+| `created_at`, `updated_at`, `deleted_at` | زمان ایجاد، ویرایش و حذف نرم |
+
+---
+
+### 🗄️ جدول: `server_mail_logs`
+**هدف:** ثبت لاگ ایمیل‌های سیستمی و OTP ارسال‌شده از طریق `server_mail_accounts` (`20261208000001`).
+
+| نام ستون | توضیحات |
+| :--- | :--- |
+| `id` | شناسه یکتای UUID |
+| `server_mail_account_id` | کلید خارجی به `server_mail_accounts(id)` |
+| `server_domain_id` | کلید خارجی به `server_domains(id)` |
+| `from_email`, `to_email`, `subject` | فرستنده، گیرنده و موضوع ایمیل |
+| `body_text`, `body_html` | بدنه متنی و HTML ایمیل |
+| `message_id`, `dkim_signed` | شناسه پیام و وضعیت امضای DKIM |
+| `status`, `smtp_response` | وضعیت ارسال (`queued`, `dry_run`, `delivered`, `failed`) و پاسخ SMTP |
+| `created_at`, `updated_at`, `deleted_at` | زمان ایجاد، ویرایش و حذف نرم |

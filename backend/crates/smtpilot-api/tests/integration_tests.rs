@@ -759,7 +759,7 @@ async fn registry_sync_populates_tables_and_resyncs_cleanly() {
         .list_endpoints_with_permissions()
         .await
         .unwrap();
-    assert_eq!(items.len(), 92);
+    assert_eq!(items.len(), 100);
     let pool_show = items
         .iter()
         .find(|i| i.endpoint.method == "get" && i.endpoint.path == r"^api/v1/ip\-pools/[^/]+$")
@@ -787,7 +787,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(first.created, "[memory] first bootstrap creates admin");
-    assert_eq!(first.assigned_permissions_count, 59);
+    assert_eq!(first.assigned_permissions_count, 67);
 
     let second = mem_state
         .bootstrap_ags_access(
@@ -801,7 +801,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .expect("bootstrap result");
     assert!(!second.created, "[memory] ignores duplicate by email");
     assert_eq!(second.user_id, first.user_id);
-    assert_eq!(second.assigned_permissions_count, 59);
+    assert_eq!(second.assigned_permissions_count, 67);
 
     let third = mem_state
         .bootstrap_ags_access(
@@ -831,7 +831,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(created_email_only.created);
-    assert_eq!(created_email_only.assigned_permissions_count, 59);
+    assert_eq!(created_email_only.assigned_permissions_count, 67);
 
     // 3. Postgres backend when TEST_DATABASE_URL is set
     if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
@@ -867,7 +867,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .unwrap()
                 .expect("pg bootstrap");
             assert!(pg_first.created, "[postgres] first bootstrap creates admin");
-            assert_eq!(pg_first.assigned_permissions_count, 59);
+            assert_eq!(pg_first.assigned_permissions_count, 67);
 
             let pg_second = pg_state
                 .bootstrap_ags_access(
@@ -881,7 +881,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .expect("pg bootstrap");
             assert!(!pg_second.created, "[postgres] ignores duplicate by email");
             assert_eq!(pg_second.user_id, pg_first.user_id);
-            assert_eq!(pg_second.assigned_permissions_count, 59);
+            assert_eq!(pg_second.assigned_permissions_count, 67);
         }
     }
 }
@@ -3031,11 +3031,34 @@ async fn server_setup_wizard_and_inactive_login_guard() {
             && ip["dailyLimit"] == 500
     }));
 
-    // Step 3 also auto-creates noreply@<domain> mailbox (quota=1024, dailySendLimit=500)
+    // Step 3 also stores domain in server_domains and auto-creates noreply@<domain> in server_mail_accounts
+    let (status, sdom_body) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/server/domain",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sdom_body["data"]["serverDomain"]["domain"], "setup.smtpilot.test");
+    assert_eq!(
+        sdom_body["data"]["serverDomain"]["meta"]["bimiLogoUrl"],
+        "https://setup.smtpilot.test/bimi-logo.svg"
+    );
+    let server_dns = sdom_body["data"]["dnsRecords"].as_array().unwrap();
+    assert!(!server_dns.is_empty());
+    assert!(server_dns.iter().any(|r| {
+        r["type"].as_str().map(|s| s.eq_ignore_ascii_case("txt")) == Some(true)
+            && r["name"] == "default._bimi.setup.smtpilot.test"
+            && r["purpose"] == "bimi"
+            && r["value"] == "v=BIMI1; l=https://setup.smtpilot.test/bimi-logo.svg; a=;"
+    }));
+
     let (status, accounts_body) = send_req_with_auth(
         &app,
         "GET",
-        "/api/v1/mail-accounts",
+        "/api/v1/server/mail-accounts",
         None,
         Some(&admin_header),
     )
@@ -3049,6 +3072,7 @@ async fn server_setup_wizard_and_inactive_login_guard() {
             && a["displayName"] == "SMTPilot"
             && a["quotaMb"] == 1024
             && a["dailySendLimit"] == 500
+            && a["acceptReplies"] == false
             && a["status"] == "active"
     }));
 
@@ -3141,10 +3165,10 @@ async fn server_setup_wizard_and_inactive_login_guard() {
     assert_eq!(body["data"]["server"]["status"], "active");
     assert_eq!(body["data"]["server"]["meta"]["steps"]["emailVerified"], true);
 
-    // Verify OTP email was logged in mail_logs under noreply@setup.smtpilot.test with DKIM
+    // Verify OTP email was logged in server_mail_logs under noreply@setup.smtpilot.test with DKIM
     let (status, logs_body) = send_domain_req(
         "GET",
-        "/api/v1/mail/logs",
+        "/api/v1/server/mail/logs",
         None,
         Some(&admin_header),
     )
@@ -3159,9 +3183,65 @@ async fn server_setup_wizard_and_inactive_login_guard() {
                 && l["toEmail"] == "root@setup.smtpilot.test"
                 && l["dkimSigned"] == true
         }),
-        "expected OTP mail log with dkimSigned=true, got: {:?}",
-        logs
+        "expected OTP email logged under noreply@setup.smtpilot.test with DKIM in server_mail_logs"
     );
+
+    // Users cannot register the primary server domain as a user domain (422)
+    let (status, _) = send_domain_req(
+        "POST",
+        "/api/v1/my-domains",
+        Some(json!({ "domain": "setup.smtpilot.test" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Server mail accounts CRUD: POST, PATCH (acceptReplies), DELETE (204 then 404)
+    let (status, created_acc) = send_domain_req(
+        "POST",
+        "/api/v1/server/mail-accounts",
+        Some(json!({
+            "localPart": "support",
+            "displayName": "Support",
+            "password": "password123",
+            "quotaMb": 2048,
+            "dailySendLimit": 1000,
+            "acceptReplies": true
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created_id = created_acc["data"]["mailAccount"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created_acc["data"]["mailAccount"]["acceptReplies"], true);
+
+    let (status, patched_acc) = send_domain_req(
+        "PATCH",
+        &format!("/api/v1/server/mail-accounts/{created_id}"),
+        Some(json!({ "acceptReplies": false })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(patched_acc["data"]["mailAccount"]["acceptReplies"], false);
+
+    let (status, _) = send_domain_req(
+        "DELETE",
+        &format!("/api/v1/server/mail-accounts/{created_id}"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _) = send_domain_req(
+        "DELETE",
+        &format!("/api/v1/server/mail-accounts/{created_id}"),
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Normal user can now register/login
     let (status, _) = send_domain_req(

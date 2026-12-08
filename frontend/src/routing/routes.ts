@@ -11,6 +11,9 @@ export type AdminTab =
   | "ags-roles"
   | "ags-permissions"
   | "server"
+  | "server-domain"
+  | "server-mail-accounts"
+  | "server-mail-send"
   | "settings";
 
 export type UserTab =
@@ -46,6 +49,9 @@ const ADMIN_TAB_PATHS: Record<AdminTab, string> = {
   "ags-roles": "/admin/ags/roles",
   "ags-permissions": "/admin/ags/permissions",
   server: "/admin/server",
+  "server-domain": "/admin/server/domain",
+  "server-mail-accounts": "/admin/server/mail-accounts",
+  "server-mail-send": "/admin/server/mail-send",
   settings: "/admin/settings"
 };
 

@@ -1258,5 +1258,77 @@
   "confirmPasswordLabel": {
     "en": "Confirm Password",
     "fa": "تکرار رمز عبور"
+  },
+  "serverSettingsMainTab": {
+    "en": "Server & Wizard",
+    "fa": "وضعیت سرور و ویزارد"
+  },
+  "serverDomainTab": {
+    "en": "Server Domain",
+    "fa": "دامنه سرور"
+  },
+  "serverMailAccountsTab": {
+    "en": "Server Mail Accounts",
+    "fa": "اکانت‌های ایمیل سرور"
+  },
+  "serverMailSendTab": {
+    "en": "Server Mail & Logs",
+    "fa": "ارسال ایمیل و لاگ‌های سرور"
+  },
+  "serverDomainTitle": {
+    "en": "Primary Server Domain (Read-Only)",
+    "fa": "دامنه اصلی سرور (فقط نمایش)"
+  },
+  "serverDomainSubtitle": {
+    "en": "Dedicated server domain and DNS records used for system mail and OTP delivery.",
+    "fa": "دامنه اختصاصی سرور و رکوردهای DNS آن جهت ارسال ایمیل‌های سیستمی و کدهای تایید."
+  },
+  "serverDomainReadOnlyNotice": {
+    "en": "This domain is managed exclusively by the Server Setup Wizard and cannot be edited or deleted here.",
+    "fa": "این دامنه صرفاً از طریق ویزارد راه‌اندازی سرور مدیریت می‌شود و در این بخش فقط قابل مشاهده، بررسی مجدد DNS و خروجی گرفتن است."
+  },
+  "serverDomainNotConfigured": {
+    "en": "No server domain is configured yet. Complete the Server Setup Wizard first.",
+    "fa": "هنوز دامنه سروری پیکربندی نشده است. ابتدا ویزارد راه‌اندازی سرور را تکمیل کنید."
+  },
+  "serverDomainVerifyDns": {
+    "en": "Re-verify DNS",
+    "fa": "بررسی مجدد DNS"
+  },
+  "serverDomainExportDns": {
+    "en": "Export DNS Records",
+    "fa": "خروجی رکوردهای DNS"
+  },
+  "acceptRepliesLabel": {
+    "en": "Accept Replies",
+    "fa": "پاسخ‌پذیر (Accept Replies)"
+  },
+  "acceptRepliesYes": {
+    "en": "Replies Allowed",
+    "fa": "پاسخ‌پذیر"
+  },
+  "acceptRepliesNo": {
+    "en": "No-Reply (One-Way)",
+    "fa": "یک‌طرفه (No-Reply)"
+  },
+  "acceptRepliesHint": {
+    "en": "Disable for one-way accounts (such as noreply) so Auto-Submitted headers are added and replies are rejected.",
+    "fa": "برای حساب‌های یک‌طرفه (مانند noreply) غیرفعال کنید تا هدرهای عدم پاسخ ارسال شود."
+  },
+  "serverMailAccountsTitle": {
+    "en": "Server Mail Accounts",
+    "fa": "اکانت‌های ایمیل سرور"
+  },
+  "serverMailAccountsSubtitle": {
+    "en": "Manage system mailboxes under the primary server domain.",
+    "fa": "مدیریت صندوق‌های ایمیل سیستمی روی دامنه اصلی سرور."
+  },
+  "serverMailSendTitle": {
+    "en": "Server Mail & Delivery Logs",
+    "fa": "ارسال ایمیل سرور و لاگ‌ها"
+  },
+  "serverMailSendSubtitle": {
+    "en": "Send system emails and inspect delivery logs stored in server_mail_logs.",
+    "fa": "ارسال ایمیل با اکانت‌های سرور و مشاهده تاریخچه ارسال در server_mail_logs."
   }
 }

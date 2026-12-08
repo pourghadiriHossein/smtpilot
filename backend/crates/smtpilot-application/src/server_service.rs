@@ -8,12 +8,11 @@ use uuid::Uuid;
 
 use smtpilot_domain::{
     apply_nullable, apply_required, validate_not_null_when_specified, AdminBootstrapInput,
-    AgsBootstrapRepository, AppError, CertbotIssueInput, CertbotManager, DnsInspector,
-    DomainDnsRecord, IpPool, IpPoolRepository, IpReputationReport, IpStatus, MailAccount,
-    MailAccountRepository, MailAccountStatus, ManagedDomain, ObjectStorage, PasswordHasher,
-    RoleRepository, S3ConnectionTestInput, SendingIp, SendingIpRepository, Server, ServerProbe,
-    ServerRepository, ServerSslStatus, ServerStatus, Setting, SettingCategory, SettingRepository,
-    StreamType, TrashFilter, UserRepository,
+    AgsBootstrapRepository, AppError, CertbotIssueInput, CertbotManager, DnsInspector, IpPool,
+    IpPoolRepository, IpReputationReport, IpStatus, ObjectStorage, PasswordHasher, RoleRepository,
+    S3ConnectionTestInput, SendingIp, SendingIpRepository, Server, ServerDomain,
+    ServerDomainDnsRecord, ServerProbe, ServerRepository, ServerSslStatus, ServerStatus, Setting,
+    SettingCategory, SettingRepository, StreamType, TrashFilter, UserRepository,
 };
 
 use crate::auth_service::{AuthService, OtpSendResult};
@@ -21,7 +20,7 @@ use crate::dtos::{
     SetupAdminDto, SetupDomainDto, SetupMailVerifyDto, SetupSslDto, SetupStorageDto,
     UpdateServerDto,
 };
-use crate::managed_domain_service::{ManagedDomainService, VerifyDomainDnsResult};
+use crate::server_mail_service::{ServerMailService, VerifyServerDomainDnsResult};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +76,7 @@ pub struct ServerService {
     roles: Arc<dyn RoleRepository>,
     ags_bootstrap: Arc<dyn AgsBootstrapRepository>,
     hasher: Arc<dyn PasswordHasher>,
-    managed_domains: Arc<ManagedDomainService>,
+    server_mail: Arc<ServerMailService>,
     certbot: Arc<dyn CertbotManager>,
     dns: Arc<dyn DnsInspector>,
     probe: Arc<dyn ServerProbe>,
@@ -86,7 +85,6 @@ pub struct ServerService {
     auth_service: Arc<AuthService>,
     ip_pools: Arc<dyn IpPoolRepository>,
     sending_ips: Arc<dyn SendingIpRepository>,
-    mail_accounts: Arc<dyn MailAccountRepository>,
 }
 
 impl ServerService {
@@ -97,7 +95,7 @@ impl ServerService {
         roles: Arc<dyn RoleRepository>,
         ags_bootstrap: Arc<dyn AgsBootstrapRepository>,
         hasher: Arc<dyn PasswordHasher>,
-        managed_domains: Arc<ManagedDomainService>,
+        server_mail: Arc<ServerMailService>,
         certbot: Arc<dyn CertbotManager>,
         dns: Arc<dyn DnsInspector>,
         probe: Arc<dyn ServerProbe>,
@@ -106,7 +104,6 @@ impl ServerService {
         auth_service: Arc<AuthService>,
         ip_pools: Arc<dyn IpPoolRepository>,
         sending_ips: Arc<dyn SendingIpRepository>,
-        mail_accounts: Arc<dyn MailAccountRepository>,
     ) -> Self {
         Self {
             servers,
@@ -114,7 +111,7 @@ impl ServerService {
             roles,
             ags_bootstrap,
             hasher,
-            managed_domains,
+            server_mail,
             certbot,
             dns,
             probe,
@@ -123,7 +120,6 @@ impl ServerService {
             auth_service,
             ip_pools,
             sending_ips,
-            mail_accounts,
         }
     }
 
@@ -324,9 +320,9 @@ impl ServerService {
 
     pub async fn setup_configure_domain(
         &self,
-        admin_user_id: Uuid,
+        _admin_user_id: Uuid,
         dto: SetupDomainDto,
-    ) -> Result<(Server, ManagedDomain, Vec<DomainDnsRecord>), AppError> {
+    ) -> Result<(Server, ServerDomain, Vec<ServerDomainDnsRecord>), AppError> {
         let mut server = self.ensure_server_exists().await?;
         let mut steps = parse_steps(&server.meta);
         if !steps.admin_created {
@@ -382,21 +378,15 @@ impl ServerService {
         server.updated_at = Utc::now();
         let saved_server = self.servers.save(server).await?;
 
-        let (managed_domain, records) = self
-            .managed_domains
-            .provision_platform_domain_for_server(
-                admin_user_id,
-                &domain,
-                &mail_hostname,
-                &ipv4,
-                ipv6.as_deref(),
-            )
+        let (server_domain, records) = self
+            .server_mail
+            .provision_server_domain(&domain, &mail_hostname, &ipv4, ipv6.as_deref())
             .await?;
 
-        Ok((saved_server, managed_domain, records))
+        Ok((saved_server, server_domain, records))
     }
 
-    pub async fn setup_verify_dns(&self) -> Result<(Server, VerifyDomainDnsResult), AppError> {
+    pub async fn setup_verify_dns(&self) -> Result<(Server, VerifyServerDomainDnsResult), AppError> {
         let mut server = self.ensure_server_exists().await?;
         let mut steps = parse_steps(&server.meta);
         if !steps.domain_configured {
@@ -405,58 +395,20 @@ impl ServerService {
                 "Configure domain and IPv4 first.",
             ));
         }
-        let domain_name = server.domain.clone().ok_or_else(|| {
-            AppError::validation_single("domain", "Server domain is not configured.")
-        })?;
 
-        let domain = self
-            .managed_domains
-            .find_domain_by_name(&domain_name)
-            .await?
-            .ok_or_else(|| AppError::NotFound("Domain".to_string()))?;
-
-        let result = self.managed_domains.verify_domain_dns(domain.id).await?;
+        let result = self.server_mail.verify_server_domain_dns().await?;
         if result.total_count > 0 && result.verified_count == result.total_count {
             steps.dns_verified = true;
             server.meta = set_steps(server.meta, &steps);
             server.updated_at = Utc::now();
             server = self.servers.save(server).await?;
             self.ensure_default_otp_pool_and_sending_ip(&server).await?;
-            self.ensure_default_noreply_mailbox(&domain).await?;
+            let _ = self
+                .server_mail
+                .ensure_default_noreply_account(&result.server_domain)
+                .await?;
         }
         Ok((server, result))
-    }
-
-    async fn ensure_default_noreply_mailbox(
-        &self,
-        domain: &ManagedDomain,
-    ) -> Result<(), AppError> {
-        let email = format!("noreply@{}", domain.domain);
-        if self.mail_accounts.find_active_by_email(&email).await?.is_some() {
-            return Ok(());
-        }
-        let password_hash = self.hasher.hash_password("123456")?;
-        let now = Utc::now();
-        let _ = self
-            .mail_accounts
-            .save(MailAccount {
-                id: Uuid::new_v4(),
-                domain_id: domain.id,
-                user_id: domain.user_id,
-                local_part: "noreply".to_string(),
-                email,
-                display_name: Some("SMTPilot".to_string()),
-                password_hash,
-                quota_mb: 1024,
-                daily_send_limit: 500,
-                status: MailAccountStatus::Active,
-                last_login_at: None,
-                created_at: now,
-                updated_at: now,
-                deleted_at: None,
-            })
-            .await?;
-        Ok(())
     }
 
     async fn ensure_default_otp_pool_and_sending_ip(
@@ -649,12 +601,20 @@ impl ServerService {
                 }
                 latest.ssl_status = ServerSslStatus::Active;
                 latest.ssl_certbot_email = Some(email);
-                latest.ssl_privkey_path = Some(res.privkey_path);
-                latest.ssl_fullchain_path = Some(res.fullchain_path);
+                latest.ssl_privkey_path = Some(res.privkey_path.clone());
+                latest.ssl_fullchain_path = Some(res.fullchain_path.clone());
                 latest.ssl_expires_at = res.expires_at;
                 latest.enforce_domain_only = true;
                 latest.updated_at = finished_at;
                 let _ = self.servers.save(latest).await;
+                let _ = self
+                    .server_mail
+                    .sync_server_domain_ssl(
+                        ServerSslStatus::Active,
+                        Some(res.privkey_path),
+                        Some(res.fullchain_path),
+                    )
+                    .await;
             }
             Err(err) => {
                 latest.meta = set_ssl_job(
@@ -714,11 +674,19 @@ impl ServerService {
         server.meta = serde_json::Value::Object(meta_obj);
         server.ssl_status = ServerSslStatus::Active;
         server.ssl_certbot_email = Some(email);
-        server.ssl_privkey_path = Some(res.privkey_path);
-        server.ssl_fullchain_path = Some(res.fullchain_path);
+        server.ssl_privkey_path = Some(res.privkey_path.clone());
+        server.ssl_fullchain_path = Some(res.fullchain_path.clone());
         server.ssl_expires_at = res.expires_at;
         server.updated_at = Utc::now();
         let saved = self.servers.save(server).await?;
+        let _ = self
+            .server_mail
+            .sync_server_domain_ssl(
+                ServerSslStatus::Active,
+                Some(res.privkey_path),
+                Some(res.fullchain_path),
+            )
+            .await;
         Ok((saved, res.output))
     }
 
@@ -919,6 +887,7 @@ impl ServerService {
     pub async fn setup_send_admin_verification_code(
         &self,
         admin_user_id: Uuid,
+        language: smtpilot_domain::Language,
     ) -> Result<OtpSendResult, AppError> {
         let server = self.ensure_server_exists().await?;
         let steps = parse_steps(&server.meta);
@@ -928,7 +897,9 @@ impl ServerService {
                 "Verify outbound mail before verifying the admin email.",
             ));
         }
-        self.auth_service.send_verify_email(admin_user_id).await
+        self.auth_service
+            .send_verify_email(admin_user_id, language)
+            .await
     }
 
     pub async fn setup_verify_admin_email(

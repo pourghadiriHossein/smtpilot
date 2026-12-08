@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn registered_endpoints_and_manifests_match_contract() {
         let endpoints = registered_endpoints();
-        assert_eq!(endpoints.len(), 92);
+        assert_eq!(endpoints.len(), 100);
 
         let (ep_manifest, perm_manifest) = build_manifests(&endpoints);
         let ep_val = serde_json::to_value(&ep_manifest).unwrap();
@@ -407,7 +407,7 @@ mod tests {
 
         let perm_val = serde_json::to_value(&perm_manifest).unwrap();
         assert!(perm_val["permissions"].is_array());
-        assert_eq!(perm_manifest.permissions.len(), 59);
+        assert_eq!(perm_manifest.permissions.len(), 67);
     }
 
     #[test]
