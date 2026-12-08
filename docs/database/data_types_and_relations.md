@@ -97,7 +97,7 @@
    - `media` (`20261206000001`):
      - `disk (text)`، `object_key (text)`، `original_name (text)`، `extension (text)`، `mime_type (text)`، `size (bigint)`، `checksum (text)`، `meta (jsonb)`
      - `domains.bimi_media_id -> media(id)` (`ON DELETE SET NULL`)
-   - `server_domains`, `server_domain_dns_records`, `server_mail_accounts`, `server_mail_logs` (`20261208000001`):
+   - `server_domains`, `server_domain_dns_records`, `server_mail_accounts`, `server_mail_logs` (`20261208000001`, `20261208000002`):
      - ایندکس یکتای جزئی `uq_server_domains_domain_active` و `uq_server_mail_accounts_email_active` (`WHERE deleted_at IS NULL`)
-     - قیدهای `chk_server_domains_domain_lower`، `chk_server_domains_ssl_status`، `chk_server_domains_dns_status`، `chk_server_domains_status`، `chk_server_dns_type`، `chk_server_dns_verif_status`، `chk_server_mail_accounts_email_lower`، `chk_server_mail_accounts_status`، `chk_server_mail_logs_status`
+     - قیدهای `chk_server_domains_domain_lower`، `chk_server_domains_ssl_status` (`pending`,`active`,`expired`,`failed`)، `chk_server_domains_dns_status`، `chk_server_domains_status`، `chk_server_dns_type` (حروف کوچک مطابق `domain_dns_records`)، `chk_server_dns_verif_status`، `chk_server_mail_accounts_email_lower`، `chk_server_mail_accounts_status`، `chk_server_mail_logs_status`
      - ستون `accept_replies (bool, default true)` روی `server_mail_accounts` و `mail_accounts`

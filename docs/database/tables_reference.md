@@ -373,7 +373,7 @@
 | :--- | :--- |
 | `id` | شناسه یکتای UUID |
 | `domain` | نام دامنه با حروف کوچک (یکتا بین رکوردهای فعال) |
-| `ssl_status` | وضعیت گواهی SSL (`pending`, `active`, `failed`) |
+| `ssl_status` | وضعیت گواهی SSL (`pending`, `active`, `expired`, `failed`) |
 | `privkey_path` | مسیر فایل کلید خصوصی SSL (اختیاری) |
 | `fullchain_path` | مسیر فایل زنجیره گواهی SSL (اختیاری) |
 | `dkim_selector` | سلکتور DKIM دامنه سرور (اختیاری) |
@@ -396,7 +396,7 @@
 | :--- | :--- |
 | `id` | شناسه یکتای UUID |
 | `server_domain_id` | کلید خارجی به `server_domains(id)` |
-| `type` | نوع استاندارد DNS (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `PTR`, `SRV`, `CAA`) |
+| `type` | نوع استاندارد DNS با حروف کوچک (`a`, `aaaa`, `cname`, `txt`, `mx`, `ns`, `srv`, `ptr`, `caa`, `soa`, `aname`) |
 | `name` | نام رکورد DNS |
 | `value` | مقدار رکورد DNS |
 | `ttl` | زمان کش بر حسب ثانیه (پیش‌فرض `3600`) |
