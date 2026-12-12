@@ -64,6 +64,13 @@ SEED_DEMO_DATA=true
 make migrate-fresh-seed
 ```
 
+یا اگر می‌خواهید بدون طی کردن دستی مراحل ویزارد وب، کل راه‌اندازی اولیه سرور (`ADMIN_*`، دامنه `example.com`، تایید خودکار DNS و ایمیل، رد کردن SSL و پورت ۲۵ و تنظیم خودکار `s3` از روی `MEDIA_DISK=s3` یا `local`) در دیتابیس پر شود و مستقیماً وارد پنل شوید:
+```bash
+make local-setup
+# یا مستقیماً:
+bash scripts/local-setup.sh
+```
+
 ### گام ۳: اجرای همزمان Backend و Frontend
 ```bash
 make dev

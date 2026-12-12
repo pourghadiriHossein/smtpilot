@@ -30,3 +30,12 @@
 - **اتصال انتخاب خودکار IP بر اساس Stream (`transactional` / `marketing`) به `MailSendService`:**
   - افزودن فیلد اختیاری `streamType` به `SendMailboxEmailDto` و تزریق `IpPoolRepository` و `SendingIpRepository` به `MailSendService` برای انتخاب IP سالم استخر متناظر (با fallback به تنظیمات سرور در صورت نبود IP ثبت‌شده).
   - افزودن فرم ساخت استخر IP و ثبت IP ارسال در `AdminDashboard.tsx` و انتخابگر Stream در `MailSendPanel.tsx`.
+
+---
+
+## 📅 2026-12-12 — حذف لاگ پیام همراه با آزادسازی فایل‌های `media` و فیلتر پیام‌های حجم‌دار (فاز ۱)
+- **درخواست:** امکان یافتن پیام‌های دارای فایل پیوست/حجم، نمایش حجم اشغالی هر پیام و حذف پیام به‌همراه Soft-Delete خودکار رکوردهای `media` متصل به آن.
+- **تغییرات:**
+  - افزودن `MailLogRepository::soft_delete` و `MediaRepository::soft_delete_by_mail_log_id` و اتصال `mail_log_id` روی فایل‌های پیوست ذخیره‌شده در `MailSendService::send`.
+  - افزودن `MailSendService::list_with_storage` (فیلتر `hasAttachments=true` و محاسبه `storageBytes` / `attachmentMediaCount`) و `MailSendService::delete` با اندپوینت‌های `DELETE /api/v1/mail/logs/{id}` و `DELETE /api/v1/my-mail/logs/{id}` (`204`/`404`).
+  - به‌روزرسانی `MailSendPanel.tsx` برای فیلتر پیام‌های دارای پیوست، نمایش ستون حجم و دکمه حذف.

@@ -10,8 +10,8 @@ use smtpilot_domain::{AppError, AuthenticatedSubject, JsonApiQueryOptions, Platf
 
 use crate::registry::{EndpointRegistry, PlatformHttpMethod, RegistryEndpoint};
 use crate::response::{
-    created_response, ok_response, paginated_envelope_with_select, ApiSuccess, HttpError,
-    ParsedListQuery,
+    created_response, no_content_response, ok_response, paginated_envelope_with_select,
+    ApiSuccess, HttpError, ParsedListQuery,
 };
 use crate::state::AppState;
 
@@ -26,11 +26,20 @@ fn build_filter(raw: &HashMap<String, String>) -> MailLogListFilter {
         .get("mailAccountId")
         .or_else(|| opts.filter.get("mailAccountId"))
         .and_then(|s| Uuid::parse_str(s.trim()).ok());
+    let has_attachments = raw
+        .get("hasAttachments")
+        .or_else(|| opts.filter.get("hasAttachments"))
+        .and_then(|s| match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        });
     MailLogListFilter {
         from_email: opts.filter.get("fromEmail").cloned(),
         to_email: opts.filter.get("toEmail").cloned(),
         status: opts.filter.get("status").cloned(),
         mail_account_id,
+        has_attachments,
     }
 }
 
@@ -48,7 +57,10 @@ pub async fn list_mail_logs(
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
     let q = ParsedListQuery::from_raw(&raw);
     let filter = build_filter(&raw);
-    let items = state.mail_send.list(None, q.trash, &filter).await?;
+    let items = state
+        .mail_send
+        .list_with_storage(None, q.trash, &filter)
+        .await?;
     Ok(paginated_envelope_with_select(
         "mailLogs",
         items,
@@ -89,7 +101,7 @@ pub async fn list_my_mail_logs(
     let filter = build_filter(&raw);
     let items = state
         .mail_send
-        .list(Some(user_id), q.trash, &filter)
+        .list_with_storage(Some(user_id), q.trash, &filter)
         .await?;
     Ok(paginated_envelope_with_select(
         "mailLogs",
@@ -100,8 +112,26 @@ pub async fn list_my_mail_logs(
     ))
 }
 
+pub async fn delete_mail_log(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, HttpError> {
+    state.mail_send.delete(None, id).await?;
+    Ok(no_content_response())
+}
+
+pub async fn delete_my_mail_log(
+    State(state): State<AppState>,
+    Extension(subject): Extension<AuthenticatedSubject>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, HttpError> {
+    let user_id = parse_subject_user_id(&subject)?;
+    state.mail_send.delete(Some(user_id), id).await?;
+    Ok(no_content_response())
+}
+
 pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
-    use PlatformHttpMethod::{Get, Post};
+    use PlatformHttpMethod::{Delete, Get, Post};
     use PlatformService::Mail;
 
     registry
@@ -112,6 +142,17 @@ pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
         .register(
             RegistryEndpoint::new(Get, Mail, "/api/v1/my-mail/logs", &[], true, false),
             list_my_mail_logs,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Delete,
+                Mail,
+                "/api/v1/my-mail/logs/{id}",
+                &[],
+                true,
+                false,
+            ),
+            delete_my_mail_log,
         )
         .register(
             RegistryEndpoint::new(
@@ -145,5 +186,16 @@ pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
                 true,
             ),
             get_mail_log,
+        )
+        .register(
+            RegistryEndpoint::new(
+                Delete,
+                Mail,
+                "/api/v1/mail/logs/{id}",
+                &["mailLogs.delete"],
+                true,
+                true,
+            ),
+            delete_mail_log,
         )
 }

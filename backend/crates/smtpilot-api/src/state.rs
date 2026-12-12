@@ -2,20 +2,22 @@ use std::path::Path;
 use std::sync::Arc;
 
 use smtpilot_application::{
-    AuthService, DashboardService, InboundBounceService, IpPoolService, MailAccountService,
-    MailSendService, ManagedDomainService, MediaCleanupService, RoleManagementService,
-    SendingIpService, ServerMailService, ServerService, SettingService, SuppressionService,
-    UserManagementService, WebhookService,
+    AssetService, AuthService, DashboardService, InboundBounceService, IpPoolService,
+    JobWorkerService, MailAccountService, MailSendService, ManagedDomainService,
+    MediaCleanupService, NotificationService, RoleManagementService, SendingIpService,
+    ServerMailService, ServerService, SettingService, StorageBillingService, StorageUsageService,
+    SuppressionService, UserManagementService, UserProfileService, WebhookService,
 };
 use smtpilot_domain::{
     AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, BounceParser, CertbotManager,
     CodeRepository, DkimSigner, DnsInspector, EndpointRegistryRepository, InboundEventRepository,
-    IpPoolRepository, MailAccountRepository, MailLogRepository, MailTransport,
-    ManagedDomainRepository, MediaRepository, MimeComposer, ObjectStorage, PasswordHasher,
-    PermissionAuthorizer, PermissionRepository, RoleRepository, SendingIpRepository,
-    ServerDomainRepository, ServerMailAccountRepository, ServerMailLogRepository, ServerProbe,
-    ServerRepository, SettingRepository, SuppressionRepository, TokenAuthenticator, TokenService,
-    UserRepository, WebhookDispatcher, WebhookEndpointRepository,
+    IpPoolRepository, JobQueueRepository, MailAccountRepository, MailLogRepository, MailTransport,
+    ManagedDomainRepository, MediaRepository, MimeComposer, NotificationRepository, ObjectStorage,
+    PasswordHasher, PermissionAuthorizer, PermissionRepository, PiloRepository, RoleRepository,
+    SendingIpRepository, ServerDomainRepository, ServerMailAccountRepository,
+    ServerMailLogRepository, ServerProbe, ServerRepository, SettingRepository,
+    SuppressionRepository, TokenAuthenticator, TokenService, UserProfileRepository, UserRepository,
+    WalletRepository, WebhookDispatcher, WebhookEndpointRepository,
 };
 use smtpilot_infrastructure::{
     Argon2PasswordHasher, DryRunOrSmtpTransport, Hs256TokenService, HttpWebhookDispatcher,
@@ -45,6 +47,11 @@ pub struct Repositories {
     pub server_mail_logs: Arc<dyn ServerMailLogRepository>,
     pub media: Arc<dyn MediaRepository>,
     pub codes: Arc<dyn CodeRepository>,
+    pub profiles: Arc<dyn UserProfileRepository>,
+    pub notifications: Arc<dyn NotificationRepository>,
+    pub jobs: Arc<dyn JobQueueRepository>,
+    pub wallets: Arc<dyn WalletRepository>,
+    pub pilo: Arc<dyn PiloRepository>,
 }
 
 impl Repositories {
@@ -70,6 +77,11 @@ impl Repositories {
             + ServerMailLogRepository
             + MediaRepository
             + CodeRepository
+            + UserProfileRepository
+            + NotificationRepository
+            + JobQueueRepository
+            + WalletRepository
+            + PiloRepository
             + 'static,
     {
         Self {
@@ -92,7 +104,12 @@ impl Repositories {
             server_mail_accounts: store.clone(),
             server_mail_logs: store.clone(),
             media: store.clone(),
-            codes: store,
+            codes: store.clone(),
+            profiles: store.clone(),
+            notifications: store.clone(),
+            jobs: store.clone(),
+            wallets: store.clone(),
+            pilo: store,
         }
     }
 }
@@ -131,6 +148,13 @@ pub struct AppState {
     pub server: Arc<ServerService>,
     pub server_mail: Arc<ServerMailService>,
     pub media_cleanup: Arc<MediaCleanupService>,
+    pub storage_usage: Arc<StorageUsageService>,
+    pub user_profiles: Arc<UserProfileService>,
+    pub notifications: Arc<NotificationService>,
+    pub asset: Arc<AssetService>,
+    pub storage_billing: Arc<StorageBillingService>,
+    pub job_worker: Arc<JobWorkerService>,
+    pub mail_log_repo: Arc<dyn MailLogRepository>,
     pub setting_repo: Arc<dyn SettingRepository>,
     pub endpoint_registry: Arc<dyn EndpointRegistryRepository>,
     pub ags_bootstrap: Arc<dyn AgsBootstrapRepository>,
@@ -304,7 +328,32 @@ impl AppState {
             repos.ip_pools.clone(),
             adapters.dns.clone(),
         ));
-        let settings = Arc::new(SettingService::new(repos.settings.clone()));
+        let notifications = Arc::new(NotificationService::new(
+            repos.notifications.clone(),
+            repos.jobs.clone(),
+            repos.users.clone(),
+        ));
+        let settings = Arc::new(SettingService::with_notifications(
+            repos.settings.clone(),
+            repos.users.clone(),
+            notifications.clone(),
+        ));
+        let asset = Arc::new(AssetService::new(
+            repos.wallets.clone(),
+            repos.pilo.clone(),
+            repos.mail_accounts.clone(),
+            repos.managed_domains.clone(),
+            repos.settings.clone(),
+            repos.users.clone(),
+            notifications.clone(),
+        ));
+        let storage_billing = Arc::new(StorageBillingService::new(
+            repos.wallets.clone(),
+            repos.media.clone(),
+            repos.managed_domains.clone(),
+            asset.clone(),
+            notifications.clone(),
+        ));
         let managed_domains = Arc::new(ManagedDomainService::new(
             repos.managed_domains.clone(),
             repos.settings.clone(),
@@ -337,6 +386,7 @@ impl AppState {
             adapters.object_storage.clone(),
             repos.servers.clone(),
             repos.media.clone(),
+            asset.clone(),
         ));
         let server_mail = Arc::new(ServerMailService::new(
             repos.server_domains.clone(),
@@ -355,6 +405,17 @@ impl AppState {
         let media_cleanup = Arc::new(MediaCleanupService::new(
             repos.media.clone(),
             adapters.object_storage.clone(),
+        ));
+        let storage_usage = Arc::new(StorageUsageService::new(repos.media.clone()));
+        let user_profiles = Arc::new(UserProfileService::new(repos.profiles.clone()));
+        let job_worker = Arc::new(JobWorkerService::new(
+            repos.jobs.clone(),
+            repos.notifications.clone(),
+            repos.users.clone(),
+            repos.servers.clone(),
+            server_mail.clone(),
+            asset.clone(),
+            repos.mail_logs.clone(),
         ));
         let server = Arc::new(ServerService::new(
             repos.servers.clone(),
@@ -395,7 +456,7 @@ impl AppState {
             repos.users,
             repos.sending_ips,
             repos.managed_domains,
-            repos.mail_logs,
+            repos.mail_logs.clone(),
             repos.suppressions,
             repos.inbound,
         ));
@@ -417,6 +478,13 @@ impl AppState {
             server,
             server_mail,
             media_cleanup,
+            storage_usage,
+            user_profiles,
+            notifications,
+            asset,
+            storage_billing,
+            job_worker,
+            mail_log_repo: repos.mail_logs,
             setting_repo: repos.settings,
             endpoint_registry: repos.endpoint_registry,
             ags_bootstrap: repos.ags_bootstrap,

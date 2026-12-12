@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Globe,
+  HardDrive,
   KeyRound,
   Languages,
   Lock,
@@ -20,9 +21,11 @@ import {
   Sun,
   User as UserIcon,
   Users,
+  Wallet,
   Webhook
 } from "lucide-react";
 import { AgsPanel } from "./AgsPanel";
+import { AssetPanel } from "./AssetPanel";
 import { DashboardShell } from "./DashboardShell";
 import { MailAccountsPanel } from "./MailAccountsPanel";
 import { MailSendPanel } from "./MailSendPanel";
@@ -47,6 +50,7 @@ import { api } from "../services/api";
 
 type Tab = AdminTab;
 import type {
+  AdminStorageUsageReport,
   DashboardStats,
   InboundEvent,
   IpPool,
@@ -103,6 +107,7 @@ export function AdminDashboard({
   const [verifiedDomainsCount, setVerifiedDomainsCount] = useState(0);
   const [mailAccountsTotal, setMailAccountsTotal] = useState(0);
   const [mailLogsTotal, setMailLogsTotal] = useState(0);
+  const [storageUsage, setStorageUsage] = useState<AdminStorageUsageReport | null>(null);
 
   const [scanReports, setScanReports] = useState<IpReputationReport[]>([]);
 
@@ -130,7 +135,7 @@ export function AdminDashboard({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [s, poolsRes, sIps, sups, whs, inb, domRes, accRes, logRes, usrRes, serverRes] = await Promise.all([
+      const [s, poolsRes, sIps, sups, whs, inb, domRes, accRes, logRes, usrRes, serverRes, storageRes] = await Promise.all([
         api.getStats(),
         api.listIpPools(),
         api.listSendingIps(),
@@ -141,7 +146,8 @@ export function AdminDashboard({
         api.listMailAccounts({ page: 1, perPage: 1 }),
         api.listMailLogs({ page: 1, perPage: 10 }),
         api.listUsers({ page: 1, perPage: 1 }),
-        api.getServer().catch(() => null)
+        api.getServer().catch(() => null),
+        api.getAdminStorageUsage().catch(() => null)
       ]);
       setStats(s.stats);
       setIpPools(poolsRes.ipPools);
@@ -172,6 +178,7 @@ export function AdminDashboard({
       setRecentMailLogs(logRes.mailLogs);
       setMailLogsTotal(logRes.meta.total);
       setUsersTotal(usrRes.meta.total);
+      if (storageRes) setStorageUsage(storageRes.usage);
     } catch (err) {
       setNotice({ type: "err", text: (err as Error).message });
     } finally {
@@ -335,7 +342,8 @@ export function AdminDashboard({
   const navItems: { id: Tab; label: string; icon: JSX.Element }[] = [
     { id: "overview", label: t.nav.overview, icon: <Activity className="w-4 h-4" /> },
     { id: "ips", label: t.nav.ips, icon: <Server className="w-4 h-4" /> },
-    { id: "suppressions", label: t.nav.suppressions, icon: <ShieldAlert className="w-4 h-4" /> }
+    { id: "suppressions", label: t.nav.suppressions, icon: <ShieldAlert className="w-4 h-4" /> },
+    { id: "asset", label: tr("assetAdminTitle"), icon: <Wallet className="w-4 h-4" /> }
   ];
 
   const cardCls =
@@ -713,6 +721,50 @@ export function AdminDashboard({
                 <StatCard label={t.overview.bounces} value={stats.inboundBouncesCount} tone="rose" />
               </div>
             ) : null}
+
+            {storageUsage && (
+              <div className={`${cardCls} space-y-3`}>
+                <h3 className="font-semibold flex items-center gap-2">
+                  <HardDrive className="w-4 h-4 text-emerald-500" />
+                  {tr("storageUsageTitle")}
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+                  <div className={`p-3.5 ${innerCardCls}`}>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {tr("totalStorageLabel")}
+                    </div>
+                    <div className="text-lg font-bold font-mono mt-1" dir="ltr">
+                      {(storageUsage.totalBytes / (1024 * 1024)).toFixed(2)} MB
+                    </div>
+                  </div>
+                  <div className={`p-3.5 ${innerCardCls}`}>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {tr("usersStorageLabel")}
+                    </div>
+                    <div className="text-lg font-bold font-mono mt-1 text-emerald-600 dark:text-emerald-400" dir="ltr">
+                      {(storageUsage.usersBillableBytes / (1024 * 1024)).toFixed(2)} MB
+                    </div>
+                  </div>
+                  <div className={`p-3.5 ${innerCardCls}`}>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {tr("serverStorageLabel")}
+                    </div>
+                    <div className="text-lg font-bold font-mono mt-1" dir="ltr">
+                      {(storageUsage.serverBytes / (1024 * 1024)).toFixed(2)} MB
+                    </div>
+                  </div>
+                  <div className={`p-3.5 ${innerCardCls}`}>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {tr("localVsS3Label")}
+                    </div>
+                    <div className="text-xs font-mono font-semibold mt-1.5" dir="ltr">
+                      {(storageUsage.byDisk.localBytes / (1024 * 1024)).toFixed(2)} /{" "}
+                      {(storageUsage.byDisk.s3Bytes / (1024 * 1024)).toFixed(2)} MB
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className={cardCls}>
               <h3 className="font-semibold mb-3">
@@ -1368,6 +1420,15 @@ export function AdminDashboard({
           <ServerMailPanel
             view="mail-send"
             lang={lang}
+            onNotice={(type, text) => setNotice({ type, text })}
+          />
+        )}
+
+        {/* ASSET & BILLING */}
+        {tab === "asset" && (
+          <AssetPanel
+            lang={lang}
+            scope="admin"
             onNotice={(type, text) => setNotice({ type, text })}
           />
         )}

@@ -6,11 +6,12 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    apply_nullable, AppError, Code, CodePurpose, CodeRepository, CodeStatus, CodeType,
-    DispatchPayload, DkimSigner, Language, MailLogStatus, MailTransport, MimeComposeInput,
-    MimeComposer, PasswordHasher, PatchField, ServerDomainRepository, ServerMailAccountRepository,
-    ServerMailLog, ServerMailLogRepository, ServerRepository, ServerStatus, SettingRepository,
-    TokenService, User, UserRepository, UserStatus, UserWithAccess,
+    apply_nullable, apply_required, validate_not_null_when_specified, AppError, Code, CodePurpose,
+    CodeRepository, CodeStatus, CodeType, DispatchPayload, DkimSigner, Language, MailLogStatus,
+    MailTransport, MimeComposeInput, MimeComposer, PasswordHasher, PatchField,
+    ServerDomainRepository, ServerMailAccountRepository, ServerMailLog, ServerMailLogRepository,
+    ServerRepository, ServerStatus, SettingRepository, TokenService, User, UserRepository,
+    UserStatus, UserWithAccess,
 };
 
 use crate::dtos::{ChangeOwnPasswordDto, ResetPasswordDto, UpdateProfileDto};
@@ -99,6 +100,7 @@ impl AuthService {
         &self,
         username_or_email: &str,
         password: &str,
+        preferred_language: Language,
     ) -> Result<AuthResult, AppError> {
         let identifier = username_or_email.trim();
         if identifier.is_empty() {
@@ -194,6 +196,8 @@ impl AuthService {
             phone: None,
             password: password_hash,
             status: UserStatus::Active,
+            preferred_language,
+            notify_pricing_changes: true,
             email_verify_at: None,
             phone_verify_at: None,
             created_at: now,
@@ -702,6 +706,17 @@ impl AuthService {
             ));
         }
 
+        let mut errors = std::collections::BTreeMap::new();
+        validate_not_null_when_specified(&dto.preferred_language, "preferredLanguage", &mut errors);
+        validate_not_null_when_specified(
+            &dto.notify_pricing_changes,
+            "notifyPricingChanges",
+            &mut errors,
+        );
+        if !errors.is_empty() {
+            return Err(AppError::Validation(errors));
+        }
+
         let mut changed = false;
 
         let username_patch = normalize_patch_lower(&dto.username);
@@ -735,6 +750,9 @@ impl AuthService {
                 user.phone_verify_at = None;
             }
         }
+
+        changed |= apply_required(&mut user.preferred_language, &dto.preferred_language);
+        changed |= apply_required(&mut user.notify_pricing_changes, &dto.notify_pricing_changes);
 
         if user.username.is_none() && user.email.is_none() && user.phone.is_none() {
             return Err(AppError::validation_single(

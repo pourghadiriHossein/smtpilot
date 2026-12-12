@@ -96,7 +96,8 @@ export const translations = {
         ssl: "مدیریت SSL و Certbot",
         security: "امنیت",
         mail: "ارسال ایمیل",
-        notifications: "اعلان‌ها"
+        notifications: "اعلان‌ها",
+        billing: "تعرفه‌ها و مالی"
       },
       addTitle: "افزودن تنظیم جدید",
       titleLabel: "عنوان",
@@ -273,7 +274,8 @@ export const translations = {
         ssl: "SSL & Certbot",
         security: "Security",
         mail: "Mail",
-        notifications: "Notifications"
+        notifications: "Notifications",
+        billing: "Billing & Tariffs"
       },
       addTitle: "Add New Setting",
       titleLabel: "Title",

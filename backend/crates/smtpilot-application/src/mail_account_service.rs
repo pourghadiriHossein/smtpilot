@@ -126,22 +126,6 @@ impl MailAccountService {
             ));
         }
 
-        let quota_mb = dto.quota_mb.unwrap_or(1024);
-        if quota_mb <= 0 {
-            return Err(AppError::validation_single(
-                "quotaMb",
-                "Quota must be greater than 0 MB.",
-            ));
-        }
-
-        let daily_send_limit = dto.daily_send_limit.unwrap_or(500);
-        if daily_send_limit <= 0 {
-            return Err(AppError::validation_single(
-                "dailySendLimit",
-                "Daily send limit must be greater than 0.",
-            ));
-        }
-
         let domain = self
             .managed_domains
             .find_domain_by_id(dto.domain_id)
@@ -198,8 +182,6 @@ impl MailAccountService {
             email,
             display_name,
             password_hash,
-            quota_mb,
-            daily_send_limit,
             accept_replies: dto.accept_replies,
             status: MailAccountStatus::Active,
             last_login_at: None,
@@ -221,12 +203,29 @@ impl MailAccountService {
 
         let mut errors: BTreeMap<String, Vec<String>> = BTreeMap::new();
         validate_not_null_when_specified(&dto.password, "password", &mut errors);
-        validate_not_null_when_specified(&dto.quota_mb, "quotaMb", &mut errors);
-        validate_not_null_when_specified(&dto.daily_send_limit, "dailySendLimit", &mut errors);
         validate_not_null_when_specified(&dto.accept_replies, "acceptReplies", &mut errors);
         validate_not_null_when_specified(&dto.status, "status", &mut errors);
         if !errors.is_empty() {
             return Err(AppError::Validation(errors));
+        }
+
+        if owner_user_id.is_some() {
+            if let PatchField::Value(next_status) = dto.status {
+                if next_status == MailAccountStatus::Suspended {
+                    return Err(AppError::validation_single(
+                        "status",
+                        "Only administrators can suspend a mail account.",
+                    ));
+                }
+                if account.status == MailAccountStatus::Suspended
+                    && next_status != MailAccountStatus::Suspended
+                {
+                    return Err(AppError::validation_single(
+                        "status",
+                        "Suspended mail accounts can only be reactivated by an administrator.",
+                    ));
+                }
+            }
         }
 
         let mut changed = false;
@@ -256,30 +255,6 @@ impl MailAccountService {
             }
             account.password_hash = self.password_hasher.hash_password(&raw_password)?;
             changed = true;
-        }
-
-        if let PatchField::Value(q) = dto.quota_mb {
-            if q <= 0 {
-                return Err(AppError::validation_single(
-                    "quotaMb",
-                    "Quota must be greater than 0 MB.",
-                ));
-            }
-            if apply_required(&mut account.quota_mb, &PatchField::Value(q)) {
-                changed = true;
-            }
-        }
-
-        if let PatchField::Value(limit) = dto.daily_send_limit {
-            if limit <= 0 {
-                return Err(AppError::validation_single(
-                    "dailySendLimit",
-                    "Daily send limit must be greater than 0.",
-                ));
-            }
-            if apply_required(&mut account.daily_send_limit, &PatchField::Value(limit)) {
-                changed = true;
-            }
         }
 
         if apply_required(&mut account.accept_replies, &dto.accept_replies) {

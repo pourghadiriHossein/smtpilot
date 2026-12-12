@@ -1,14 +1,16 @@
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::entities::{
     AdminBootstrapInput, AdminBootstrapResult, Code, DomainDnsRecord, EndpointSyncItem,
-    EndpointWithPermissions, InboundEvent, IpPool, MailAccount, MailLog, ManagedDomain, Media,
-    PermissionRecord, PermissionSyncItem, Role, RoleSyncItem, SendingIp, Server, ServerDomain,
+    EndpointWithPermissions, InboundEvent, IpPool, MailAccount, MailAccountPiloBalance, MailLog,
+    ManagedDomain, Media, Notification, PermissionRecord, PermissionSyncItem, PiloTransaction,
+    PiloWallet, QueueJob, Role, RoleSyncItem, SendingIp, Server, ServerDomain,
     ServerDomainDnsRecord, ServerMailAccount, ServerMailLog, Setting, SettingSeedItem, Suppression,
-    User, WebhookEndpoint,
+    User, UserProfile, Wallet, WalletTransaction, WebhookEndpoint,
 };
-use crate::enums::{CodePurpose, SettingCategory};
+use crate::enums::{CodePurpose, JobStatus, SettingCategory};
 use crate::error::AppError;
 use crate::pagination::TrashFilter;
 
@@ -187,6 +189,7 @@ pub trait MailLogRepository: Send + Sync {
     async fn find_by_id(&self, id: Uuid) -> Result<Option<MailLog>, AppError>;
     async fn count_sent_today(&self, mail_account_id: Uuid) -> Result<i64, AppError>;
     async fn save(&self, log: MailLog) -> Result<MailLog, AppError>;
+    async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError>;
 }
 
 #[async_trait]
@@ -243,10 +246,52 @@ pub trait ServerMailLogRepository: Send + Sync {
 #[async_trait]
 pub trait MediaRepository: Send + Sync {
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Media>, AppError>;
+    async fn list_active(&self) -> Result<Vec<Media>, AppError>;
+    async fn list_active_by_user(&self, user_id: Uuid) -> Result<Vec<Media>, AppError>;
     async fn save(&self, media: Media) -> Result<Media, AppError>;
     async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError>;
+    async fn soft_delete_by_mail_log_id(&self, mail_log_id: Uuid) -> Result<u64, AppError>;
+    async fn soft_delete_billable_by_user(&self, user_id: Uuid) -> Result<u64, AppError>;
     async fn list_soft_deleted(&self) -> Result<Vec<Media>, AppError>;
     async fn hard_delete(&self, id: Uuid) -> Result<bool, AppError>;
+}
+
+#[async_trait]
+pub trait UserProfileRepository: Send + Sync {
+    async fn find_by_user_id(&self, user_id: Uuid) -> Result<Option<UserProfile>, AppError>;
+    async fn save(&self, profile: UserProfile) -> Result<UserProfile, AppError>;
+}
+
+#[async_trait]
+pub trait NotificationRepository: Send + Sync {
+    async fn list_for_user(
+        &self,
+        user_id: Option<Uuid>,
+        unread_only: bool,
+        trash: TrashFilter,
+    ) -> Result<Vec<Notification>, AppError>;
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<Notification>, AppError>;
+    async fn save(&self, notification: Notification) -> Result<Notification, AppError>;
+    async fn mark_all_read(&self, user_id: Uuid) -> Result<u64, AppError>;
+    async fn count_unread(&self, user_id: Uuid) -> Result<i64, AppError>;
+}
+
+#[async_trait]
+pub trait JobQueueRepository: Send + Sync {
+    async fn enqueue(&self, job: QueueJob) -> Result<QueueJob, AppError>;
+    async fn claim_next(&self, queue: &str, worker_id: &str) -> Result<Option<QueueJob>, AppError>;
+    async fn mark_completed(&self, id: Uuid) -> Result<(), AppError>;
+    async fn mark_failed(
+        &self,
+        id: Uuid,
+        error: &str,
+        retry_at: Option<DateTime<Utc>>,
+    ) -> Result<(), AppError>;
+    async fn list(
+        &self,
+        queue: Option<&str>,
+        status: Option<JobStatus>,
+    ) -> Result<Vec<QueueJob>, AppError>;
 }
 
 #[async_trait]
@@ -265,4 +310,51 @@ pub trait CodeRepository: Send + Sync {
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<Code>, AppError>;
     async fn save(&self, code: Code) -> Result<Code, AppError>;
+}
+
+#[async_trait]
+pub trait WalletRepository: Send + Sync {
+    async fn find_by_user_id(&self, user_id: Uuid) -> Result<Option<Wallet>, AppError>;
+    async fn list_all(&self) -> Result<Vec<Wallet>, AppError>;
+    async fn save(&self, wallet: Wallet) -> Result<Wallet, AppError>;
+    async fn find_tx_by_idempotency_key(
+        &self,
+        key: &str,
+    ) -> Result<Option<WalletTransaction>, AppError>;
+    async fn save_tx(&self, tx: WalletTransaction) -> Result<WalletTransaction, AppError>;
+    async fn list_txs(
+        &self,
+        user_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<WalletTransaction>, AppError>;
+}
+
+#[async_trait]
+pub trait PiloRepository: Send + Sync {
+    async fn find_central_by_user_id(&self, user_id: Uuid) -> Result<Option<PiloWallet>, AppError>;
+    async fn list_all_central(&self) -> Result<Vec<PiloWallet>, AppError>;
+    async fn save_central(&self, wallet: PiloWallet) -> Result<PiloWallet, AppError>;
+    async fn find_account_balance(
+        &self,
+        mail_account_id: Uuid,
+    ) -> Result<Option<MailAccountPiloBalance>, AppError>;
+    async fn list_account_balances(
+        &self,
+        user_id: Option<Uuid>,
+    ) -> Result<Vec<MailAccountPiloBalance>, AppError>;
+    async fn save_account_balance(
+        &self,
+        balance: MailAccountPiloBalance,
+    ) -> Result<MailAccountPiloBalance, AppError>;
+    async fn save_tx(&self, tx: PiloTransaction) -> Result<PiloTransaction, AppError>;
+    async fn find_tx_by_id(&self, id: Uuid) -> Result<Option<PiloTransaction>, AppError>;
+    async fn list_txs(
+        &self,
+        user_id: Option<Uuid>,
+        mail_account_id: Option<Uuid>,
+    ) -> Result<Vec<PiloTransaction>, AppError>;
+    async fn list_stale_held_txs(
+        &self,
+        older_than: DateTime<Utc>,
+    ) -> Result<Vec<PiloTransaction>, AppError>;
 }

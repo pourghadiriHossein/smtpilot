@@ -4,15 +4,19 @@ use uuid::Uuid;
 
 use smtpilot_domain::{AppError, TrashFilter, User, UserRepository};
 
-use super::codec::{trash_sql, user_status_from_db, user_status_to_db};
+use super::codec::{
+    language_from_db, language_to_db, trash_sql, user_status_from_db, user_status_to_db,
+};
 use super::error::map_db_error;
 use super::PgStore;
 
 const USER_COLUMNS: &str = "id, username, email, country_code, phone, password, status, \
-    email_verify_at, phone_verify_at, created_at, updated_at, deleted_at";
+    preferred_language, notify_pricing_changes, email_verify_at, phone_verify_at, \
+    created_at, updated_at, deleted_at";
 
 fn row_to_user(row: &sqlx::postgres::PgRow) -> Result<User, AppError> {
     let status_raw: String = row.get("status");
+    let lang_raw: String = row.get("preferred_language");
     Ok(User {
         id: row.get("id"),
         username: row.get("username"),
@@ -21,6 +25,8 @@ fn row_to_user(row: &sqlx::postgres::PgRow) -> Result<User, AppError> {
         phone: row.get("phone"),
         password: row.get("password"),
         status: user_status_from_db(&status_raw)?,
+        preferred_language: language_from_db(&lang_raw)?,
+        notify_pricing_changes: row.get("notify_pricing_changes"),
         email_verify_at: row.get("email_verify_at"),
         phone_verify_at: row.get("phone_verify_at"),
         created_at: row.get("created_at"),
@@ -86,7 +92,7 @@ impl UserRepository for PgStore {
         let normalized_email = user.email.as_deref().map(|s| s.trim().to_lowercase());
         let sql = format!(
             "INSERT INTO users ({cols}) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
              ON CONFLICT (id) DO UPDATE SET \
                 username = EXCLUDED.username, \
                 email = EXCLUDED.email, \
@@ -94,6 +100,8 @@ impl UserRepository for PgStore {
                 phone = EXCLUDED.phone, \
                 password = EXCLUDED.password, \
                 status = EXCLUDED.status, \
+                preferred_language = EXCLUDED.preferred_language, \
+                notify_pricing_changes = EXCLUDED.notify_pricing_changes, \
                 email_verify_at = EXCLUDED.email_verify_at, \
                 phone_verify_at = EXCLUDED.phone_verify_at, \
                 updated_at = EXCLUDED.updated_at, \
@@ -110,6 +118,8 @@ impl UserRepository for PgStore {
             .bind(&user.phone)
             .bind(&user.password)
             .bind(user_status_to_db(user.status))
+            .bind(language_to_db(user.preferred_language))
+            .bind(user.notify_pricing_changes)
             .bind(user.email_verify_at)
             .bind(user.phone_verify_at)
             .bind(user.created_at)
@@ -129,7 +139,7 @@ impl UserRepository for PgStore {
 
         let sql = format!(
             "INSERT INTO users ({cols}) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
              RETURNING {cols}",
             cols = USER_COLUMNS
         );
@@ -141,6 +151,8 @@ impl UserRepository for PgStore {
             .bind(&user.phone)
             .bind(&user.password)
             .bind(user_status_to_db(user.status))
+            .bind(language_to_db(user.preferred_language))
+            .bind(user.notify_pricing_changes)
             .bind(user.email_verify_at)
             .bind(user.phone_verify_at)
             .bind(user.created_at)

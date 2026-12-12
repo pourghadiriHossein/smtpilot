@@ -12,6 +12,7 @@ pub enum CliCommand {
     MigrateFresh { seed: bool, force: bool },
     Seed,
     ResetHostLock,
+    LocalSetup { force: bool },
     ExtractRegistries { output_dir: Option<String> },
     Help,
 }
@@ -30,6 +31,8 @@ Commands:
     --force                     Required when APP_ENV=production
   seed                          Seed demo data if tenants table is empty
   reset-host-lock               Disable domain-only host lock so IP access works again
+  local-setup [OPTIONS]         Populate local wizard setup in DB (admin, example.com, S3/local, skip SSL)
+    --force                     Required when APP_ENV=production
   extract-registries [OPTIONS]  Write endpoints.json and permissions.json
     --out <DIR>                 Output directory (default: backend/registries)
   help, -h, --help              Print this help message"
@@ -107,6 +110,21 @@ where
                 ));
             }
             Ok(CliCommand::ResetHostLock)
+        }
+        "local-setup" => {
+            let mut force = false;
+            for flag in &rest[1..] {
+                match flag.as_str() {
+                    "--force" => force = true,
+                    other => {
+                        return Err(format!(
+                            "Unknown flag '{}' for 'local-setup'. Run with --help for usage.",
+                            other
+                        ));
+                    }
+                }
+            }
+            Ok(CliCommand::LocalSetup { force })
         }
         "extract-registries" => {
             let mut output_dir = None;
@@ -243,9 +261,66 @@ pub async fn run_db_command(cmd: CliCommand) -> Result<(), String> {
             }
             println!("Host lock disabled (dns.enforce_domain_only=false, dns.access_mode=ip).");
         }
+        CliCommand::LocalSetup { .. } => {
+            run_local_setup(false).await?;
+        }
         CliCommand::Serve | CliCommand::ExtractRegistries { .. } | CliCommand::Help => {}
     }
 
+    Ok(())
+}
+
+pub async fn run_local_setup(force: bool) -> Result<(), String> {
+    if std::env::var("APP_ENV").as_deref() == Ok("production") && !force {
+        return Err(
+            "Refusing to run local-setup when APP_ENV=production. Pass --force to override."
+                .to_string(),
+        );
+    }
+
+    let state = crate::state::AppState::build_from_env().await?;
+    let admin_username = std::env::var("ADMIN_USERNAME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "admin".to_string());
+    let admin_email = std::env::var("ADMIN_EMAIL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "admin@example.com".to_string());
+    let admin_password = std::env::var("ADMIN_PASSWORD")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Admin@123456".to_string());
+
+    state
+        .bootstrap_ags_access(
+            &crate::registry::default_registries_dir(),
+            Some(admin_username.clone()),
+            Some(admin_email.clone()),
+            Some(admin_password),
+        )
+        .await?;
+
+    let server = state
+        .server
+        .setup_local_dev_from_env(&admin_email)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    println!("Local wizard setup completed successfully.");
+    println!("  Admin Username : {}", admin_username);
+    println!("  Admin Email    : {}", admin_email);
+    println!(
+        "  Server Domain  : {} (mail: {}, ipv4: {})",
+        server.domain.as_deref().unwrap_or("example.com"),
+        server.mail_hostname.as_deref().unwrap_or("mail.example.com"),
+        server.ipv4.as_deref().unwrap_or("127.0.0.1")
+    );
+    println!("  Storage Disk   : {}", server.storage_disk);
+    println!("  Server Status  : {:?} (SSL skipped, IP access enabled)", server.status);
     Ok(())
 }
 
@@ -299,6 +374,14 @@ mod tests {
                 seed: true,
                 force: true
             }
+        );
+        assert_eq!(
+            parse_args(["smtpilot-api", "local-setup"]).unwrap(),
+            CliCommand::LocalSetup { force: false }
+        );
+        assert_eq!(
+            parse_args(["smtpilot-api", "local-setup", "--force"]).unwrap(),
+            CliCommand::LocalSetup { force: true }
         );
     }
 

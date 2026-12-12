@@ -1,3 +1,4 @@
+pub mod asset;
 pub mod auth;
 pub mod dashboard;
 pub mod domains;
@@ -6,10 +7,12 @@ pub mod inbound_events;
 pub mod ip_pools;
 pub mod mail_accounts;
 pub mod mail_send;
+pub mod notifications;
 pub mod roles;
 pub mod sending_ips;
 pub mod server;
 pub mod settings;
+pub mod storage;
 pub mod suppressions;
 pub mod users;
 pub mod webhook_endpoints;
@@ -31,5 +34,8 @@ pub fn register_all(registry: EndpointRegistry) -> EndpointRegistry {
     let registry = domains::register(registry);
     let registry = users::register(registry);
     let registry = server::register(registry);
+    let registry = storage::register(registry);
+    let registry = notifications::register(registry);
+    let registry = asset::register(registry);
     roles::register(registry)
 }

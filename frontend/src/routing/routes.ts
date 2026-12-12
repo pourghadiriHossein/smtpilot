@@ -14,6 +14,7 @@ export type AdminTab =
   | "server-domain"
   | "server-mail-accounts"
   | "server-mail-send"
+  | "asset"
   | "settings";
 
 export type UserTab =
@@ -21,6 +22,7 @@ export type UserTab =
   | "my-domains"
   | "my-mail-accounts"
   | "my-mail-send"
+  | "my-asset"
   | "settings-profile";
 
 export type ParsedRoute =
@@ -35,7 +37,8 @@ const SETTINGS_CATEGORIES: readonly SettingCategory[] = [
   "seo",
   "security",
   "mail",
-  "notifications"
+  "notifications",
+  "billing"
 ];
 
 const ADMIN_TAB_PATHS: Record<AdminTab, string> = {
@@ -52,6 +55,7 @@ const ADMIN_TAB_PATHS: Record<AdminTab, string> = {
   "server-domain": "/admin/server/domain",
   "server-mail-accounts": "/admin/server/mail-accounts",
   "server-mail-send": "/admin/server/mail-send",
+  asset: "/admin/asset",
   settings: "/admin/settings"
 };
 
@@ -60,6 +64,7 @@ const USER_TAB_PATHS: Record<UserTab, string> = {
   "my-domains": "/dashboard/domains",
   "my-mail-accounts": "/dashboard/mail-accounts",
   "my-mail-send": "/dashboard/mail-send",
+  "my-asset": "/dashboard/asset",
   "settings-profile": "/dashboard/settings/profile"
 };
 

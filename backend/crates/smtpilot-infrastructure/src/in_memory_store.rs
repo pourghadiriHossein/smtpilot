@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -9,14 +9,17 @@ use smtpilot_domain::{
     AdminBootstrapInput, AdminBootstrapResult, AgsBootstrapRepository, AppError, Code, CodePurpose,
     CodeRepository, CodeStatus, DomainDnsRecord, EndpointRecord, EndpointRegistryRepository,
     EndpointSyncItem, EndpointWithPermissions, InboundEvent, InboundEventRepository, IpPool,
-    IpPoolRepository, MailAccount, MailAccountRepository, MailLog, MailLogRepository,
-    MailLogStatus, ManagedDomain, ManagedDomainRepository, Media, MediaRepository,
-    PermissionRecord, PermissionRepository, PermissionSyncItem, Role, RoleRepository, RoleSyncItem,
-    SendingIp, SendingIpRepository, Server, ServerDomain, ServerDomainDnsRecord,
-    ServerDomainRepository, ServerMailAccount, ServerMailAccountRepository, ServerMailLog,
-    ServerMailLogRepository, ServerRepository, Setting, SettingCategory, SettingRepository,
-    SettingSeedItem, Suppression, SuppressionRepository, TrashFilter, User, UserRepository,
-    UserStatus, WebhookEndpoint, WebhookEndpointRepository,
+    IpPoolRepository, JobQueueRepository, JobStatus, Language, MailAccount, MailAccountPiloBalance,
+    MailAccountRepository, MailLog, MailLogRepository, MailLogStatus, ManagedDomain,
+    ManagedDomainRepository, Media, MediaRepository, Notification, NotificationRepository,
+    PermissionRecord, PermissionRepository, PermissionSyncItem, PiloRepository, PiloTransaction,
+    PiloTransactionStatus, PiloWallet, QueueJob, Role, RoleRepository, RoleSyncItem, SendingIp,
+    SendingIpRepository, Server, ServerDomain, ServerDomainDnsRecord, ServerDomainRepository,
+    ServerMailAccount, ServerMailAccountRepository, ServerMailLog, ServerMailLogRepository,
+    ServerRepository, Setting, SettingCategory, SettingRepository, SettingSeedItem, Suppression,
+    SuppressionRepository, TrashFilter, User, UserProfile, UserProfileRepository, UserRepository,
+    UserStatus, Wallet, WalletRepository, WalletTransaction, WebhookEndpoint,
+    WebhookEndpointRepository,
 };
 
 use crate::demo_seed::build_demo_dataset;
@@ -48,6 +51,14 @@ struct StoreData {
     server_mail_logs: HashMap<Uuid, ServerMailLog>,
     media: HashMap<Uuid, Media>,
     codes: HashMap<Uuid, Code>,
+    profiles: HashMap<Uuid, UserProfile>,
+    notifications: HashMap<Uuid, Notification>,
+    jobs: HashMap<Uuid, QueueJob>,
+    wallets: HashMap<Uuid, Wallet>,
+    wallet_transactions: HashMap<Uuid, WalletTransaction>,
+    pilo_wallets: HashMap<Uuid, PiloWallet>,
+    mail_account_pilo_balances: HashMap<Uuid, MailAccountPiloBalance>,
+    pilo_transactions: HashMap<Uuid, PiloTransaction>,
 }
 
 #[derive(Clone)]
@@ -502,6 +513,8 @@ impl AgsBootstrapRepository for InMemoryStore {
                     phone: None,
                     password: input.password_hash.clone(),
                     status: UserStatus::Active,
+                    preferred_language: Language::Fa,
+                    notify_pricing_changes: true,
                     email_verify_at: None,
                     phone_verify_at: None,
                     created_at: now,
@@ -1145,6 +1158,17 @@ impl MailLogRepository for InMemoryStore {
         guard.mail_logs.insert(log.id, log.clone());
         Ok(log)
     }
+
+    async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError> {
+        let mut guard = self.inner.write().await;
+        if let Some(log) = guard.mail_logs.get_mut(&id).filter(|l| l.deleted_at.is_none()) {
+            let now = Utc::now();
+            log.deleted_at = Some(now);
+            log.updated_at = now;
+            return Ok(true);
+        }
+        Ok(false)
+    }
 }
 
 #[async_trait]
@@ -1168,6 +1192,30 @@ impl MediaRepository for InMemoryStore {
         Ok(guard.media.get(&id).filter(|m| m.deleted_at.is_none()).cloned())
     }
 
+    async fn list_active(&self) -> Result<Vec<Media>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<Media> = guard
+            .media
+            .values()
+            .filter(|m| m.deleted_at.is_none())
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn list_active_by_user(&self, user_id: Uuid) -> Result<Vec<Media>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<Media> = guard
+            .media
+            .values()
+            .filter(|m| m.deleted_at.is_none() && m.user_id == Some(user_id))
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
     async fn save(&self, media: Media) -> Result<Media, AppError> {
         let mut guard = self.inner.write().await;
         guard.media.insert(media.id, media.clone());
@@ -1183,6 +1231,34 @@ impl MediaRepository for InMemoryStore {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    async fn soft_delete_by_mail_log_id(&self, mail_log_id: Uuid) -> Result<u64, AppError> {
+        let mut guard = self.inner.write().await;
+        let now = Utc::now();
+        let mut count = 0u64;
+        for item in guard.media.values_mut() {
+            if item.deleted_at.is_none() && item.mail_log_id == Some(mail_log_id) {
+                item.deleted_at = Some(now);
+                item.updated_at = now;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    async fn soft_delete_billable_by_user(&self, user_id: Uuid) -> Result<u64, AppError> {
+        let mut guard = self.inner.write().await;
+        let now = Utc::now();
+        let mut count = 0u64;
+        for item in guard.media.values_mut() {
+            if item.deleted_at.is_none() && item.user_id == Some(user_id) && item.is_billable {
+                item.deleted_at = Some(now);
+                item.updated_at = now;
+                count += 1;
+            }
+        }
+        Ok(count)
     }
 
     async fn list_soft_deleted(&self) -> Result<Vec<Media>, AppError> {
@@ -1476,5 +1552,375 @@ impl ServerMailLogRepository for InMemoryStore {
         let mut guard = self.inner.write().await;
         guard.server_mail_logs.insert(log.id, log.clone());
         Ok(log)
+    }
+}
+
+#[async_trait]
+impl UserProfileRepository for InMemoryStore {
+    async fn find_by_user_id(&self, user_id: Uuid) -> Result<Option<UserProfile>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .profiles
+            .values()
+            .find(|p| p.deleted_at.is_none() && p.user_id == user_id)
+            .cloned())
+    }
+
+    async fn save(&self, profile: UserProfile) -> Result<UserProfile, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.profiles.insert(profile.id, profile.clone());
+        Ok(profile)
+    }
+}
+
+#[async_trait]
+impl NotificationRepository for InMemoryStore {
+    async fn list_for_user(
+        &self,
+        user_id: Option<Uuid>,
+        unread_only: bool,
+        trash: TrashFilter,
+    ) -> Result<Vec<Notification>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<Notification> = guard
+            .notifications
+            .values()
+            .filter(|n| trash.matches(n.deleted_at.is_some()))
+            .filter(|n| user_id.is_none_or(|uid| n.user_id == uid))
+            .filter(|n| !unread_only || !n.is_read)
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<Notification>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .notifications
+            .get(&id)
+            .filter(|n| n.deleted_at.is_none())
+            .cloned())
+    }
+
+    async fn save(&self, notification: Notification) -> Result<Notification, AppError> {
+        let mut guard = self.inner.write().await;
+        guard
+            .notifications
+            .insert(notification.id, notification.clone());
+        Ok(notification)
+    }
+
+    async fn mark_all_read(&self, user_id: Uuid) -> Result<u64, AppError> {
+        let mut guard = self.inner.write().await;
+        let now = Utc::now();
+        let mut count = 0u64;
+        for n in guard.notifications.values_mut() {
+            if n.deleted_at.is_none() && n.user_id == user_id && !n.is_read {
+                n.is_read = true;
+                if n.read_at.is_none() {
+                    n.read_at = Some(now);
+                }
+                n.updated_at = now;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    async fn count_unread(&self, user_id: Uuid) -> Result<i64, AppError> {
+        let guard = self.inner.read().await;
+        let count = guard
+            .notifications
+            .values()
+            .filter(|n| n.deleted_at.is_none() && n.user_id == user_id && !n.is_read)
+            .count();
+        Ok(count as i64)
+    }
+}
+
+#[async_trait]
+impl JobQueueRepository for InMemoryStore {
+    async fn enqueue(&self, job: QueueJob) -> Result<QueueJob, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.jobs.insert(job.id, job.clone());
+        Ok(job)
+    }
+
+    async fn claim_next(&self, queue: &str, worker_id: &str) -> Result<Option<QueueJob>, AppError> {
+        let mut guard = self.inner.write().await;
+        let now = Utc::now();
+        let next_id = guard
+            .jobs
+            .values()
+            .filter(|j| {
+                j.deleted_at.is_none()
+                    && j.queue == queue
+                    && j.status == JobStatus::Pending
+                    && j.available_at <= now
+            })
+            .min_by(|a, b| {
+                a.available_at
+                    .cmp(&b.available_at)
+                    .then_with(|| a.created_at.cmp(&b.created_at))
+            })
+            .map(|j| j.id);
+
+        let Some(id) = next_id else {
+            return Ok(None);
+        };
+
+        if let Some(job) = guard.jobs.get_mut(&id) {
+            job.status = JobStatus::Processing;
+            job.attempts += 1;
+            job.locked_at = Some(now);
+            job.locked_by = Some(worker_id.to_string());
+            job.updated_at = now;
+            return Ok(Some(job.clone()));
+        }
+        Ok(None)
+    }
+
+    async fn mark_completed(&self, id: Uuid) -> Result<(), AppError> {
+        let mut guard = self.inner.write().await;
+        if let Some(job) = guard.jobs.get_mut(&id) {
+            let now = Utc::now();
+            job.status = JobStatus::Completed;
+            job.completed_at = Some(now);
+            job.updated_at = now;
+        }
+        Ok(())
+    }
+
+    async fn mark_failed(
+        &self,
+        id: Uuid,
+        error: &str,
+        retry_at: Option<DateTime<Utc>>,
+    ) -> Result<(), AppError> {
+        let mut guard = self.inner.write().await;
+        if let Some(job) = guard.jobs.get_mut(&id) {
+            let now = Utc::now();
+            job.last_error = Some(error.to_string());
+            job.locked_at = None;
+            job.locked_by = None;
+            job.updated_at = now;
+            if let Some(next_at) = retry_at {
+                if job.attempts < job.max_attempts {
+                    job.status = JobStatus::Pending;
+                    job.available_at = next_at;
+                } else {
+                    job.status = JobStatus::Failed;
+                }
+            } else {
+                job.status = JobStatus::Failed;
+            }
+        }
+        Ok(())
+    }
+
+    async fn list(
+        &self,
+        queue: Option<&str>,
+        status: Option<JobStatus>,
+    ) -> Result<Vec<QueueJob>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<QueueJob> = guard
+            .jobs
+            .values()
+            .filter(|j| j.deleted_at.is_none())
+            .filter(|j| queue.is_none_or(|q| j.queue == q))
+            .filter(|j| status.is_none_or(|s| j.status == s))
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+}
+
+#[async_trait]
+impl WalletRepository for InMemoryStore {
+    async fn find_by_user_id(&self, user_id: Uuid) -> Result<Option<Wallet>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .wallets
+            .values()
+            .find(|w| w.deleted_at.is_none() && w.user_id == user_id)
+            .cloned())
+    }
+
+    async fn list_all(&self) -> Result<Vec<Wallet>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<Wallet> = guard
+            .wallets
+            .values()
+            .filter(|w| w.deleted_at.is_none())
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn save(&self, wallet: Wallet) -> Result<Wallet, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.wallets.insert(wallet.id, wallet.clone());
+        Ok(wallet)
+    }
+
+    async fn find_tx_by_idempotency_key(
+        &self,
+        key: &str,
+    ) -> Result<Option<WalletTransaction>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .wallet_transactions
+            .values()
+            .find(|t| t.deleted_at.is_none() && t.idempotency_key.as_deref() == Some(key))
+            .cloned())
+    }
+
+    async fn save_tx(&self, tx: WalletTransaction) -> Result<WalletTransaction, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.wallet_transactions.insert(tx.id, tx.clone());
+        Ok(tx)
+    }
+
+    async fn list_txs(
+        &self,
+        user_id: Option<Uuid>,
+        trash: TrashFilter,
+    ) -> Result<Vec<WalletTransaction>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<WalletTransaction> = guard
+            .wallet_transactions
+            .values()
+            .filter(|t| trash.matches(t.deleted_at.is_some()))
+            .filter(|t| user_id.is_none_or(|uid| t.user_id == uid))
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+}
+
+#[async_trait]
+impl PiloRepository for InMemoryStore {
+    async fn find_central_by_user_id(&self, user_id: Uuid) -> Result<Option<PiloWallet>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .pilo_wallets
+            .values()
+            .find(|w| w.deleted_at.is_none() && w.user_id == user_id)
+            .cloned())
+    }
+
+    async fn list_all_central(&self) -> Result<Vec<PiloWallet>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<PiloWallet> = guard
+            .pilo_wallets
+            .values()
+            .filter(|w| w.deleted_at.is_none())
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn save_central(&self, wallet: PiloWallet) -> Result<PiloWallet, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.pilo_wallets.insert(wallet.id, wallet.clone());
+        Ok(wallet)
+    }
+
+    async fn find_account_balance(
+        &self,
+        mail_account_id: Uuid,
+    ) -> Result<Option<MailAccountPiloBalance>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .mail_account_pilo_balances
+            .values()
+            .find(|b| b.deleted_at.is_none() && b.mail_account_id == mail_account_id)
+            .cloned())
+    }
+
+    async fn list_account_balances(
+        &self,
+        user_id: Option<Uuid>,
+    ) -> Result<Vec<MailAccountPiloBalance>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<MailAccountPiloBalance> = guard
+            .mail_account_pilo_balances
+            .values()
+            .filter(|b| b.deleted_at.is_none() && user_id.is_none_or(|uid| b.user_id == uid))
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn save_account_balance(
+        &self,
+        balance: MailAccountPiloBalance,
+    ) -> Result<MailAccountPiloBalance, AppError> {
+        let mut guard = self.inner.write().await;
+        guard
+            .mail_account_pilo_balances
+            .insert(balance.id, balance.clone());
+        Ok(balance)
+    }
+
+    async fn save_tx(&self, tx: PiloTransaction) -> Result<PiloTransaction, AppError> {
+        let mut guard = self.inner.write().await;
+        guard.pilo_transactions.insert(tx.id, tx.clone());
+        Ok(tx)
+    }
+
+    async fn find_tx_by_id(&self, id: Uuid) -> Result<Option<PiloTransaction>, AppError> {
+        let guard = self.inner.read().await;
+        Ok(guard
+            .pilo_transactions
+            .get(&id)
+            .filter(|t| t.deleted_at.is_none())
+            .cloned())
+    }
+
+    async fn list_txs(
+        &self,
+        user_id: Option<Uuid>,
+        mail_account_id: Option<Uuid>,
+    ) -> Result<Vec<PiloTransaction>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<PiloTransaction> = guard
+            .pilo_transactions
+            .values()
+            .filter(|t| {
+                t.deleted_at.is_none()
+                    && user_id.is_none_or(|uid| t.user_id == uid)
+                    && mail_account_id.is_none_or(|aid| t.mail_account_id == Some(aid))
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    async fn list_stale_held_txs(
+        &self,
+        older_than: DateTime<Utc>,
+    ) -> Result<Vec<PiloTransaction>, AppError> {
+        let guard = self.inner.read().await;
+        let mut items: Vec<PiloTransaction> = guard
+            .pilo_transactions
+            .values()
+            .filter(|t| {
+                t.deleted_at.is_none()
+                    && t.status == PiloTransactionStatus::Held
+                    && t.created_at <= older_than
+            })
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        Ok(items)
     }
 }

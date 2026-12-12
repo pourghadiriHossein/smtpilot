@@ -6,9 +6,10 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use smtpilot_application::{
-    ChangeOwnPasswordDto, ResetPasswordDto, UpdateProfileDto, VerifyEmailCodeDto,
+    ChangeOwnPasswordDto, ResetPasswordDto, UpdateProfileDto, UpsertUserProfileDto,
+    VerifyEmailCodeDto,
 };
-use smtpilot_domain::{AppError, AuthenticatedSubject, PlatformService};
+use smtpilot_domain::{AppError, AuthenticatedSubject, Language, PlatformService};
 
 use crate::registry::{EndpointRegistry, PlatformHttpMethod, RegistryEndpoint};
 use crate::response::{ok_response, ApiSuccess, HttpError};
@@ -20,6 +21,8 @@ pub struct LoginDto {
     #[serde(alias = "email")]
     pub username: String,
     pub password: String,
+    #[serde(default)]
+    pub language: Option<Language>,
 }
 
 #[derive(Deserialize)]
@@ -28,13 +31,35 @@ pub struct ForgotPasswordDto {
     pub email: String,
 }
 
+fn resolve_login_language(
+    headers: &axum::http::HeaderMap,
+    explicit: Option<Language>,
+) -> Language {
+    if let Some(lang) = explicit {
+        return lang;
+    }
+    let raw = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if raw.starts_with("en") {
+        Language::En
+    } else {
+        Language::Fa
+    }
+}
+
 pub async fn login(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(dto): Json<LoginDto>,
 ) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let lang = resolve_login_language(&headers, dto.language);
     let result = state
         .auth
-        .login_or_register(&dto.username, &dto.password)
+        .login_or_register(&dto.username, &dto.password, lang)
         .await?;
     Ok(ok_response("Authenticated successfully.", json!(result)))
 }
@@ -156,6 +181,33 @@ pub async fn change_password(
     Ok(ok_response("Password changed successfully.", json!({})))
 }
 
+pub async fn get_my_profile(
+    State(state): State<AppState>,
+    Extension(subject): Extension<AuthenticatedSubject>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let user_id = Uuid::parse_str(&subject.subject_id)
+        .map_err(|_| HttpError(AppError::Unauthorized("Invalid user session.".to_string())))?;
+    let profile = state.user_profiles.get_by_user_id(user_id).await?;
+    Ok(ok_response(
+        "User profile retrieved.",
+        json!({ "profile": profile }),
+    ))
+}
+
+pub async fn upsert_my_profile(
+    State(state): State<AppState>,
+    Extension(subject): Extension<AuthenticatedSubject>,
+    Json(dto): Json<UpsertUserProfileDto>,
+) -> Result<(StatusCode, Json<ApiSuccess<Value>>), HttpError> {
+    let user_id = Uuid::parse_str(&subject.subject_id)
+        .map_err(|_| HttpError(AppError::Unauthorized("Invalid user session.".to_string())))?;
+    let profile = state.user_profiles.upsert_for_user(user_id, dto).await?;
+    Ok(ok_response(
+        "User profile updated.",
+        json!({ "profile": profile }),
+    ))
+}
+
 pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
     use PlatformHttpMethod::{Get, Patch, Post};
     use PlatformService::Ags;
@@ -231,5 +283,13 @@ pub fn register(registry: EndpointRegistry) -> EndpointRegistry {
                 false,
             ),
             change_password,
+        )
+        .register(
+            RegistryEndpoint::new(Get, Ags, "/api/v1/auth/profile", &[], true, false),
+            get_my_profile,
+        )
+        .register(
+            RegistryEndpoint::new(Patch, Ags, "/api/v1/auth/profile", &[], true, false),
+            upsert_my_profile,
         )
 }

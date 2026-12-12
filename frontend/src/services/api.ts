@@ -1,4 +1,5 @@
 import type {
+  AdminStorageUsageReport,
   AgsPermission,
   AgsRole,
   AgsUser,
@@ -8,6 +9,7 @@ import type {
   CertbotStatus,
   DashboardStats,
   DomainDnsRecord,
+  HourlyBillingReport,
   InboundEvent,
   IpPool,
   IpReputationReport,
@@ -16,9 +18,11 @@ import type {
   MailReadinessReport,
   ManagedDomain,
   MediaRecord,
+  NotificationItem,
   OtpSendResult,
   PaginationMeta,
   PanelDomainDnsReport,
+  PiloTransaction,
   SendingIp,
   ServerDomain,
   ServerDomainDnsRecord,
@@ -30,6 +34,12 @@ import type {
   Setting,
   SettingCategory,
   Suppression,
+  UserAssetSummary,
+  UserProfile,
+  UserProfileType,
+  UserStorageUsage,
+  Wallet,
+  WalletTransaction,
   WebhookEndpoint
 } from "../types/api";
 
@@ -156,10 +166,10 @@ function buildListQuery(params?: {
 }
 
 export const api = {
-  login: (username: string, password: string) =>
+  login: (username: string, password: string, language?: "fa" | "en") =>
     request<AuthResponse>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password, ...(language ? { language } : {}) })
     }),
 
   forgotPassword: (email: string) =>
@@ -204,8 +214,30 @@ export const api = {
     email?: string | null;
     countryCode?: string | null;
     phone?: string | null;
+    preferredLanguage?: "fa" | "en";
+    notifyPricingChanges?: boolean;
   }) =>
     request<{ user: AuthUser }>("/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+
+  getMyProfile: () => request<{ profile: UserProfile | null }>("/auth/profile"),
+
+  updateMyProfile: (payload: {
+    profileType?: UserProfileType;
+    firstName?: string | null;
+    lastName?: string | null;
+    nationalCode?: string | null;
+    companyName?: string | null;
+    economicCode?: string | null;
+    registrationNumber?: string | null;
+    nationalId?: string | null;
+    phone?: string | null;
+    postalCode?: string | null;
+    address?: string | null;
+  }) =>
+    request<{ profile: UserProfile }>("/auth/profile", {
       method: "PATCH",
       body: JSON.stringify(payload)
     }),
@@ -511,8 +543,6 @@ export const api = {
     localPart: string;
     displayName?: string;
     password: string;
-    quotaMb?: number;
-    dailySendLimit?: number;
     acceptReplies?: boolean;
   }) =>
     request<{ mailAccount: MailAccount }>("/mail-accounts", {
@@ -524,10 +554,8 @@ export const api = {
     payload: {
       displayName?: string | null;
       password?: string;
-      quotaMb?: number;
-      dailySendLimit?: number;
       acceptReplies?: boolean;
-      status?: "active" | "suspended";
+      status?: "active" | "inactive" | "suspended";
     }
   ) =>
     request<{ mailAccount: MailAccount }>(`/mail-accounts/${id}`, {
@@ -554,8 +582,6 @@ export const api = {
     localPart: string;
     displayName?: string;
     password: string;
-    quotaMb?: number;
-    dailySendLimit?: number;
     acceptReplies?: boolean;
   }) =>
     request<{ mailAccount: MailAccount }>("/my-mail-accounts", {
@@ -567,10 +593,8 @@ export const api = {
     payload: {
       displayName?: string | null;
       password?: string;
-      quotaMb?: number;
-      dailySendLimit?: number;
       acceptReplies?: boolean;
-      status?: "active" | "suspended";
+      status?: "active" | "inactive" | "suspended";
     }
   ) =>
     request<{ mailAccount: MailAccount }>(`/my-mail-accounts/${id}`, {
@@ -599,14 +623,17 @@ export const api = {
     page?: number;
     perPage?: number;
     filters?: Record<string, string>;
-  }) =>
-    request<{ mailLogs: MailLog[]; meta: PaginationMeta }>(
-      `/mail/logs?${buildListQuery({
-        page: params?.page ?? 1,
-        perPage: params?.perPage ?? 10,
-        filters: params?.filters
-      })}`
-    ),
+    hasAttachments?: boolean;
+  }) => {
+    const baseQs = buildListQuery({
+      page: params?.page ?? 1,
+      perPage: params?.perPage ?? 10,
+      filters: params?.filters
+    });
+    const extra = params?.hasAttachments ? "&hasAttachments=true" : "";
+    return request<{ mailLogs: MailLog[]; meta: PaginationMeta }>(`/mail/logs?${baseQs}${extra}`);
+  },
+  deleteMailLog: (id: string) => request<void>(`/mail/logs/${id}`, { method: "DELETE" }),
   sendMyMail: (payload: {
     mailAccountId: string;
     toEmail: string;
@@ -625,14 +652,116 @@ export const api = {
     page?: number;
     perPage?: number;
     filters?: Record<string, string>;
-  }) =>
-    request<{ mailLogs: MailLog[]; meta: PaginationMeta }>(
-      `/my-mail/logs?${buildListQuery({
+    hasAttachments?: boolean;
+  }) => {
+    const baseQs = buildListQuery({
+      page: params?.page ?? 1,
+      perPage: params?.perPage ?? 10,
+      filters: params?.filters
+    });
+    const extra = params?.hasAttachments ? "&hasAttachments=true" : "";
+    return request<{ mailLogs: MailLog[]; meta: PaginationMeta }>(
+      `/my-mail/logs?${baseQs}${extra}`
+    );
+  },
+  deleteMyMailLog: (id: string) => request<void>(`/my-mail/logs/${id}`, { method: "DELETE" }),
+
+  // Storage usage reporting
+  getAdminStorageUsage: () => request<{ usage: AdminStorageUsageReport }>("/storage/usage"),
+  getMyStorageUsage: () => request<{ usage: UserStorageUsage }>("/my-storage/usage"),
+
+  // Notifications
+  listMyNotifications: (params?: { page?: number; perPage?: number; unreadOnly?: boolean }) => {
+    const qs = new URLSearchParams();
+    qs.set("page[number]", String(params?.page ?? 1));
+    qs.set("page[size]", String(params?.perPage ?? 10));
+    if (params?.unreadOnly) qs.set("unreadOnly", "true");
+    return request<{
+      notifications: NotificationItem[];
+      unreadCount: number;
+      meta: PaginationMeta;
+    }>(`/my-notifications?${qs.toString()}`);
+  },
+  markNotificationRead: (id: string) =>
+    request<{ notification: NotificationItem; unreadCount: number }>(
+      `/my-notifications/${id}/read`,
+      { method: "PATCH" }
+    ),
+  markAllNotificationsRead: () =>
+    request<{ updatedCount: number; unreadCount: number }>("/my-notifications/read-all", {
+      method: "POST"
+    }),
+
+  // Asset Service (IRR Wallet, Central Pilo, Per-Account Pilo & Billing)
+  getMyAssetSummary: () => request<UserAssetSummary>("/my-asset/summary"),
+  listMyWalletTransactions: (params?: { page?: number; perPage?: number }) =>
+    request<{ walletTransactions: WalletTransaction[]; meta: PaginationMeta }>(
+      `/my-asset/wallet-transactions?${buildListQuery({
         page: params?.page ?? 1,
-        perPage: params?.perPage ?? 10,
-        filters: params?.filters
+        perPage: params?.perPage ?? 10
       })}`
     ),
+  listMyPiloTransactions: (params?: { page?: number; perPage?: number; mailAccountId?: string }) => {
+    const qs = new URLSearchParams();
+    qs.set("page[number]", String(params?.page ?? 1));
+    qs.set("page[size]", String(params?.perPage ?? 10));
+    if (params?.mailAccountId) qs.set("mailAccountId", params.mailAccountId);
+    return request<{ piloTransactions: PiloTransaction[]; meta: PaginationMeta }>(
+      `/my-asset/pilo-transactions?${qs.toString()}`
+    );
+  },
+  convertMyWalletToPilo: (piloAmount: number) =>
+    request<UserAssetSummary>("/my-asset/convert-to-pilo", {
+      method: "POST",
+      body: JSON.stringify({ piloAmount })
+    }),
+  allocateMyPiloToAccount: (mailAccountId: string, piloAmount: number) =>
+    request<{ accountPiloBalance: { mailAccountId: string; balance: number } }>(
+      "/my-asset/allocate-pilo",
+      {
+        method: "POST",
+        body: JSON.stringify({ mailAccountId, piloAmount })
+      }
+    ),
+  listAllWallets: (params?: { page?: number; perPage?: number }) =>
+    request<{ wallets: Wallet[]; meta: PaginationMeta }>(
+      `/asset/wallets?${buildListQuery({
+        page: params?.page ?? 1,
+        perPage: params?.perPage ?? 10
+      })}`
+    ),
+  listAllWalletTransactions: (params?: { page?: number; perPage?: number; userId?: string }) => {
+    const qs = new URLSearchParams();
+    qs.set("page[number]", String(params?.page ?? 1));
+    qs.set("page[size]", String(params?.perPage ?? 10));
+    if (params?.userId) qs.set("userId", params.userId);
+    return request<{ walletTransactions: WalletTransaction[]; meta: PaginationMeta }>(
+      `/asset/wallet-transactions?${qs.toString()}`
+    );
+  },
+  listAllPiloTransactions: (params?: { page?: number; perPage?: number; userId?: string }) => {
+    const qs = new URLSearchParams();
+    qs.set("page[number]", String(params?.page ?? 1));
+    qs.set("page[size]", String(params?.perPage ?? 10));
+    if (params?.userId) qs.set("userId", params.userId);
+    return request<{ piloTransactions: PiloTransaction[]; meta: PaginationMeta }>(
+      `/asset/pilo-transactions?${qs.toString()}`
+    );
+  },
+  adminGiftAsset: (payload: {
+    userId: string;
+    assetType: "irr" | "pilo";
+    amount: number;
+    description?: string;
+  }) =>
+    request<Record<string, unknown>>("/asset/gift", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  runHourlyBilling: () =>
+    request<{ report: HourlyBillingReport }>("/asset/billing/run-hourly", {
+      method: "POST"
+    }),
 
   // Server Setup Wizard & Server Settings
   getServerStatus: () => request<ServerPublicStatus>("/server/status"),
@@ -748,8 +877,6 @@ export const api = {
     localPart: string;
     displayName?: string;
     password: string;
-    quotaMb?: number;
-    dailySendLimit?: number;
     acceptReplies: boolean;
   }) =>
     request<{ mailAccount: ServerMailAccount }>("/server/mail-accounts", {
@@ -761,8 +888,6 @@ export const api = {
     payload: {
       displayName?: string | null;
       password?: string;
-      quotaMb?: number;
-      dailySendLimit?: number;
       acceptReplies?: boolean;
       status?: "active" | "suspended";
     }

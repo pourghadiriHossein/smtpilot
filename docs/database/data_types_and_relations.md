@@ -11,11 +11,12 @@
 
 روابط کلید خارجی (`FK`) بین جداول:
 - `ip_pools` ← `sending_ips`
-- `users` ← `domains`, `mail_accounts`, `mail_logs`, `codes`, `role_user`, `permission_user`
+- `users` ← `domains`, `mail_accounts`, `mail_logs`, `codes`, `role_user`, `permission_user`, `profiles` (1-to-1), `notifications`, `media`
 - `domains` ← `domain_dns_records`, `mail_accounts`, `mail_logs`
-- `mail_accounts` ← `mail_logs`
+- `mail_accounts` ← `mail_logs`, `media`
+- `mail_logs` ← `media`
 - `server_domains` ← `server_domain_dns_records`, `server_mail_accounts`, `server_mail_logs`
-- `server_mail_accounts` ← `server_mail_logs`
+- `server_mail_accounts` ← `server_mail_logs`, `media`
 
 ---
 
@@ -57,7 +58,7 @@
 - **`endpoints`**: `id (uuid, pk)`, `method (varchar(16))`, `service (varchar(32), check in ('ags','domain','mail'))`, `path (varchar(255))`, `need_authentication (bool)`, `need_authorization (bool)`, `created_at (timestamptz)`, `updated_at (timestamptz)`, `deleted_at (timestamptz, nullable)` — با ایندکس یکتای جزئی `uq_endpoints_method_path_active ON (method, path) WHERE deleted_at IS NULL`، `idx_endpoints_service` و محدودیت‌های `chk_endpoints_method` و `chk_endpoints_auth_consistency`.
 - **`permissions`**: `id (uuid, pk)`, `key (varchar(150))`, `title (varchar(200))`, `created_at (timestamptz)`, `updated_at (timestamptz)`, `deleted_at (timestamptz, nullable)` — با ایندکس یکتای جزئی `uq_permissions_key_active ON (key) WHERE deleted_at IS NULL`.
 - **`endpoint_permission`**: `endpoint_id (uuid, fk -> endpoints on delete cascade)`, `permission_id (uuid, fk -> permissions on delete cascade)` — کلید اصلی ترکیبی `PRIMARY KEY (endpoint_id, permission_id)` و ایندکس `idx_endpoint_permission_permission_id`.
-- **`users`**: `id (uuid, pk)`, `username (varchar(150), nullable)`, `email (varchar(255), nullable)`, `country_code (varchar(16), nullable)`, `phone (varchar(32), nullable)`, `password (varchar(255))`, `status (varchar(32), check in ('active','inactive'))`, `email_verify_at (timestamptz, nullable)`, `phone_verify_at (timestamptz, nullable)`, `created_at`, `updated_at`, `deleted_at` — ایندکس‌های یکتای جزئی روی `username`، `email` و `(COALESCE(country_code, ''), phone)` برای `deleted_at IS NULL` همراه با قیدهای `chk_users_identity_present`، `chk_users_email_lower` و `chk_users_username_lower`.
+- **`users`**: `id (uuid, pk)`, `username (varchar(150), nullable)`, `email (varchar(255), nullable)`, `country_code (varchar(16), nullable)`, `phone (varchar(32), nullable)`, `password (varchar(255))`, `status (varchar(32), check in ('active','inactive'))`, `preferred_language (varchar(8), check in ('fa','en'), default 'fa')`, `notify_pricing_changes (bool, default true)`, `email_verify_at (timestamptz, nullable)`, `phone_verify_at (timestamptz, nullable)`, `created_at`, `updated_at`, `deleted_at` — ایندکس‌های یکتای جزئی روی `username`، `email` و `(COALESCE(country_code, ''), phone)` برای `deleted_at IS NULL` همراه با قیدهای `chk_users_identity_present`، `chk_users_email_lower` و `chk_users_username_lower`.
 - **`roles`**: `id (uuid, pk)`, `key (varchar(150))`, `title (varchar(200))`, `created_at`, `updated_at`, `deleted_at` — ایندکس یکتای جزئی `uq_roles_key_active ON (key) WHERE deleted_at IS NULL`.
 - **`role_user`**: `role_id (uuid, fk -> roles on delete cascade)`, `user_id (uuid, fk -> users on delete cascade)` — `PRIMARY KEY (role_id, user_id)` و `idx_role_user_user_id`.
 - **`permission_user`**: `permission_id (uuid, fk -> permissions on delete cascade)`, `user_id (uuid, fk -> users on delete cascade)` — `PRIMARY KEY (permission_id, user_id)` و `idx_permission_user_user_id`.
@@ -85,19 +86,29 @@
    - `suppressions`: `reason IN ('hard_bounce','spam_complaint','unsubscribe','manual')`، `email = lower(email)`
    - `inbound_events`: `event_type IN ('hard_bounce','soft_bounce','spam_complaint','inbound_reply')`
    - `webhook_endpoints`: `url ~ '^https?://'`
-   - `mail_accounts` (`20261201000002`):
+   - `mail_accounts` (`20261201000002`, `20261212000001`):
      - ایندکس یکتای جزئی `uq_mail_accounts_email_active` روی `mail_accounts(email) WHERE deleted_at IS NULL`
      - ایندکس‌های `idx_mail_accounts_domain_active` و `idx_mail_accounts_user_active`
-     - محدودیت‌های `quota_mb > 0`، `daily_send_limit > 0`، `accept_replies (bool, default true)` (`20261208000001`)، `status IN ('active','suspended')`، `local_part = LOWER(local_part)`، `email = LOWER(email)`
+     - ستون‌های `quota_mb` و `daily_send_limit` در `20261212000001` حذف شدند؛ `accept_replies (bool, default true)` (`20261208000001`)، `status IN ('active','inactive','suspended')` (`chk_mail_accounts_status`)، `local_part = LOWER(local_part)`، `email = LOWER(email)`
    - `mail_logs` (`20261201000003`):
      - ایندکس‌های `idx_mail_logs_user_active`، `idx_mail_logs_account_active`، `idx_mail_logs_domain_active` (`WHERE deleted_at IS NULL`)
      - محدودیت `status IN ('queued','dry_run','delivered','failed')`
    - `servers` (`20261205000002`, `20261206000001`):
      - `status IN ('without_super_admin','init','active','inactive')`، `ssl_status IN ('pending','active','expired','failed')`، `storage_disk (text, default 'local')`، `enforce_domain_only (bool)`، `ssl_expires_at (timestamptz, nullable)`، `meta (jsonb)`
-   - `media` (`20261206000001`):
-     - `disk (text)`، `object_key (text)`، `original_name (text)`، `extension (text)`، `mime_type (text)`، `size (bigint)`، `checksum (text)`، `meta (jsonb)`
+   - `media` (`20261206000001`, `20261212000001`):
+     - `disk (text)`، `object_key (text)`، `original_name (text)`، `extension (text)`، `mime_type (text)`، `size (bigint)`، `checksum (text)`، `owner_scope ('user'|'server')`، `user_id (uuid, nullable)`، `mail_account_id (uuid, nullable)`، `server_mail_account_id (uuid, nullable)`، `mail_log_id (uuid, nullable)`، `purpose (varchar(64))`، `is_billable (bool)`، `meta (jsonb)`
+     - ایندکس‌های جزئی `idx_media_owner_scope_user_active`، `idx_media_mail_account_active`، `idx_media_mail_log_active`، `idx_media_billable_user_active`
      - `domains.bimi_media_id -> media(id)` (`ON DELETE SET NULL`)
-   - `server_domains`, `server_domain_dns_records`, `server_mail_accounts`, `server_mail_logs` (`20261208000001`, `20261208000002`):
+   - `profiles`, `notifications`, `jobs` (`20261212000001`):
+     - `profiles`: ایندکس یکتای جزئی `uq_profiles_user_id_active` روی `user_id WHERE deleted_at IS NULL`، `profile_type IN ('natural','legal')`
+     - `notifications`: ایندکس `idx_notifications_user_unread_active` روی `(user_id, is_read, created_at DESC) WHERE deleted_at IS NULL`
+     - `jobs`: ایندکس `idx_jobs_claimable` روی `(queue, available_at) WHERE deleted_at IS NULL AND status = 'pending'`، قید `status IN ('pending','processing','completed','failed')`، `attempts >= 0`، `max_attempts > 0`
+   - `server_domains`, `server_domain_dns_records`, `server_mail_accounts`, `server_mail_logs` (`20261208000001`, `20261208000002`, `20261209000001`):
      - ایندکس یکتای جزئی `uq_server_domains_domain_active` و `uq_server_mail_accounts_email_active` (`WHERE deleted_at IS NULL`)
      - قیدهای `chk_server_domains_domain_lower`، `chk_server_domains_ssl_status` (`pending`,`active`,`expired`,`failed`)، `chk_server_domains_dns_status`، `chk_server_domains_status`، `chk_server_dns_type` (حروف کوچک مطابق `domain_dns_records`)، `chk_server_dns_verif_status`، `chk_server_mail_accounts_email_lower`، `chk_server_mail_accounts_status`، `chk_server_mail_logs_status`
-     - ستون `accept_replies (bool, default true)` روی `server_mail_accounts` و `mail_accounts`
+     - ستون `accept_replies (bool, default true)` روی `server_mail_accounts` و `mail_accounts`؛ حذف `quota_mb` و `daily_send_limit` از `server_mail_accounts` در `20261209000001` (معافیت اکانت‌های سروری از سهمیه حجمی و محدودیت توکن ارسال `pilo`)
+   - `wallets`, `wallet_transactions`, `pilo_wallets`, `mail_account_pilo_balances`, `pilo_transactions` (`20261212000002`):
+     - گسترش `endpoints.service` به `('ags','mail','asset')` و `settings.category` به `('smtp','dkim','rate_limit','dns','seo','billing')`
+     - ایندکس‌های یکتای جزئی (`WHERE deleted_at IS NULL`): `uq_wallets_user_id_active` روی `wallets(user_id)`، `uq_wallet_transactions_idempotency_active` روی `wallet_transactions(idempotency_key) WHERE deleted_at IS NULL AND idempotency_key IS NOT NULL`، `uq_pilo_wallets_user_id_active` روی `pilo_wallets(user_id)`، `uq_mail_account_pilo_balances_account_active` روی `mail_account_pilo_balances(mail_account_id)`
+     - قیدهای `CHECK`: `wallets.status IN ('active','frozen')` (امکان منفی شدن `balance_irr` برای بدهی ذخیره‌سازی)، `pilo_wallets.balance >= 0`، `mail_account_pilo_balances.balance >= 0`، `wallet_transactions.tx_type IN ('deposit_gateway','deposit_manual','admin_gift','storage_hourly_charge','convert_to_pilo','adjustment')`، `pilo_transactions.tx_type IN ('convert_from_wallet','admin_gift','allocate_to_account','receive_from_central','mail_send_charge','refund')` و `pilo_transactions.status IN ('committed','held','refunded')`
+     - ارجاع خودارجاعی `pilo_transactions.parent_transaction_id -> pilo_transactions(id)` برای اتصال رکوردهای جبرانی `refund` به `mail_send_charge` و `receive_from_central` به `allocate_to_account`

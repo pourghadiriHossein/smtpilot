@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use smtpilot_domain::{
-    InboundEventType, IpStatus, MailAccountStatus, ManagedDomainStatus, PatchField,
-    SettingCategory, StreamType, SuppressionReason, UserStatus,
+    InboundEventType, IpStatus, Language, MailAccountStatus, ManagedDomainStatus, PatchField,
+    SettingCategory, StreamType, SuppressionReason, UserProfileType, UserStatus,
 };
 use uuid::Uuid;
 
@@ -236,6 +236,49 @@ pub struct UpdateProfileDto {
     pub country_code: PatchField<String>,
     #[serde(default)]
     pub phone: PatchField<String>,
+    #[serde(default)]
+    pub preferred_language: PatchField<Language>,
+    #[serde(default)]
+    pub notify_pricing_changes: PatchField<bool>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertUserProfileDto {
+    #[serde(default)]
+    pub profile_type: PatchField<UserProfileType>,
+    #[serde(default)]
+    pub first_name: PatchField<String>,
+    #[serde(default)]
+    pub last_name: PatchField<String>,
+    #[serde(default)]
+    pub national_code: PatchField<String>,
+    #[serde(default)]
+    pub company_name: PatchField<String>,
+    #[serde(default)]
+    pub economic_code: PatchField<String>,
+    #[serde(default)]
+    pub registration_number: PatchField<String>,
+    #[serde(default)]
+    pub national_id: PatchField<String>,
+    #[serde(default)]
+    pub phone: PatchField<String>,
+    #[serde(default)]
+    pub postal_code: PatchField<String>,
+    #[serde(default)]
+    pub address: PatchField<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateNotificationDto {
+    pub user_id: Uuid,
+    #[serde(default)]
+    pub notification_type: Option<String>,
+    pub title: String,
+    pub body: String,
+    #[serde(default)]
+    pub meta: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -304,8 +347,6 @@ pub struct CreateMailAccountDto {
     pub local_part: String,
     pub display_name: Option<String>,
     pub password: String,
-    pub quota_mb: Option<i32>,
-    pub daily_send_limit: Option<i32>,
     #[serde(default = "default_true")]
     pub accept_replies: bool,
 }
@@ -318,10 +359,6 @@ pub struct UpdateMailAccountDto {
     #[serde(default)]
     pub password: PatchField<String>,
     #[serde(default)]
-    pub quota_mb: PatchField<i32>,
-    #[serde(default)]
-    pub daily_send_limit: PatchField<i32>,
-    #[serde(default)]
     pub accept_replies: PatchField<bool>,
     #[serde(default)]
     pub status: PatchField<MailAccountStatus>,
@@ -333,8 +370,6 @@ pub struct CreateServerMailAccountDto {
     pub local_part: String,
     pub display_name: Option<String>,
     pub password: String,
-    pub quota_mb: Option<i32>,
-    pub daily_send_limit: Option<i32>,
     #[serde(default = "default_true")]
     pub accept_replies: bool,
 }
@@ -346,10 +381,6 @@ pub struct UpdateServerMailAccountDto {
     pub display_name: PatchField<String>,
     #[serde(default)]
     pub password: PatchField<String>,
-    #[serde(default)]
-    pub quota_mb: PatchField<i32>,
-    #[serde(default)]
-    pub daily_send_limit: PatchField<i32>,
     #[serde(default)]
     pub accept_replies: PatchField<bool>,
     #[serde(default)]
@@ -462,4 +493,27 @@ pub struct UpdateServerDto {
     pub enforce_domain_only: PatchField<bool>,
     #[serde(default)]
     pub ssl_certbot_email: PatchField<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertWalletToPiloDto {
+    pub pilo_amount: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AllocatePiloToAccountDto {
+    pub mail_account_id: Uuid,
+    pub pilo_amount: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminGiftAssetDto {
+    pub user_id: Uuid,
+    pub asset_type: String,
+    pub amount: i64,
+    #[serde(default)]
+    pub description: Option<String>,
 }

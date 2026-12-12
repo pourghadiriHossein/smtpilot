@@ -382,6 +382,38 @@ impl ServerMailService {
         })
     }
 
+    pub async fn force_mark_all_dns_verified(&self) -> Result<ServerDomain, AppError> {
+        let mut server_domain = self
+            .server_domains
+            .get_active()
+            .await?
+            .ok_or_else(|| AppError::NotFound("ServerDomain".to_string()))?;
+        let now = Utc::now();
+        let records = self
+            .server_domains
+            .list_dns_records(server_domain.id, TrashFilter::ActiveOnly)
+            .await?;
+
+        for mut rec in records {
+            rec.verification_status = DnsRecordVerificationStatus::Verified;
+            if rec.verified_at.is_none() {
+                rec.verified_at = Some(now);
+            }
+            rec.last_checked_at = Some(now);
+            rec.updated_at = now;
+            let _ = self.server_domains.save_dns_record(rec).await?;
+        }
+
+        server_domain.mx_verified = true;
+        server_domain.spf_verified = true;
+        server_domain.dkim_verified = true;
+        server_domain.dmarc_verified = true;
+        server_domain.dns_status = DomainDnsStatus::Verified;
+        server_domain.last_dns_checked_at = Some(now);
+        server_domain.updated_at = now;
+        self.server_domains.save_domain(server_domain).await
+    }
+
     pub async fn sync_server_domain_ssl(
         &self,
         ssl_status: ServerSslStatus,
@@ -417,8 +449,6 @@ impl ServerMailService {
                 email,
                 display_name: Some("SMTPilot".to_string()),
                 password_hash,
-                quota_mb: 1024,
-                daily_send_limit: 500,
                 accept_replies: false,
                 status: MailAccountStatus::Active,
                 last_login_at: None,
@@ -460,20 +490,6 @@ impl ServerMailService {
                 "Password must be at least 6 characters.",
             ));
         }
-        let quota_mb = dto.quota_mb.unwrap_or(1024);
-        let daily_send_limit = dto.daily_send_limit.unwrap_or(500);
-        if quota_mb <= 0 {
-            return Err(AppError::validation_single(
-                "quotaMb",
-                "Quota must be greater than 0 MB.",
-            ));
-        }
-        if daily_send_limit <= 0 {
-            return Err(AppError::validation_single(
-                "dailySendLimit",
-                "Daily send limit must be greater than 0.",
-            ));
-        }
 
         let email = format!("{}@{}", local_part, server_domain.domain);
         if self.accounts.find_active_by_email(&email).await?.is_some() {
@@ -499,8 +515,6 @@ impl ServerMailService {
                 email,
                 display_name,
                 password_hash,
-                quota_mb,
-                daily_send_limit,
                 accept_replies: dto.accept_replies,
                 status: MailAccountStatus::Active,
                 last_login_at: None,
@@ -524,8 +538,6 @@ impl ServerMailService {
 
         let mut errors: BTreeMap<String, Vec<String>> = BTreeMap::new();
         validate_not_null_when_specified(&dto.password, "password", &mut errors);
-        validate_not_null_when_specified(&dto.quota_mb, "quotaMb", &mut errors);
-        validate_not_null_when_specified(&dto.daily_send_limit, "dailySendLimit", &mut errors);
         validate_not_null_when_specified(&dto.accept_replies, "acceptReplies", &mut errors);
         validate_not_null_when_specified(&dto.status, "status", &mut errors);
         if !errors.is_empty() {
@@ -556,24 +568,6 @@ impl ServerMailService {
             }
             account.password_hash = self.hasher.hash_password(&raw_password)?;
             changed = true;
-        }
-        if let PatchField::Value(q) = dto.quota_mb {
-            if q <= 0 {
-                return Err(AppError::validation_single(
-                    "quotaMb",
-                    "Quota must be greater than 0 MB.",
-                ));
-            }
-            changed |= apply_required(&mut account.quota_mb, &PatchField::Value(q));
-        }
-        if let PatchField::Value(limit) = dto.daily_send_limit {
-            if limit <= 0 {
-                return Err(AppError::validation_single(
-                    "dailySendLimit",
-                    "Daily send limit must be greater than 0.",
-                ));
-            }
-            changed |= apply_required(&mut account.daily_send_limit, &PatchField::Value(limit));
         }
         changed |= apply_required(&mut account.accept_replies, &dto.accept_replies);
         changed |= apply_required(&mut account.status, &dto.status);
@@ -624,17 +618,6 @@ impl ServerMailService {
             .get_active()
             .await?
             .ok_or_else(|| AppError::NotFound("ServerDomain".to_string()))?;
-
-        let sent_today = self.logs.count_sent_today(account.id).await?;
-        if sent_today >= i64::from(account.daily_send_limit) {
-            return Err(AppError::validation_single(
-                "dailySendLimit",
-                format!(
-                    "Daily send limit ({}) reached for {}.",
-                    account.daily_send_limit, account.email
-                ),
-            ));
-        }
 
         let to_email = dto.to_email.trim().to_lowercase();
         if !to_email.contains('@') || to_email.contains(char::is_whitespace) {
@@ -761,6 +744,42 @@ impl ServerMailService {
             accepted: dispatch.delivered,
             dry_run: dispatch.dry_run,
         })
+    }
+
+    pub async fn send_system_email(
+        &self,
+        to_email: &str,
+        subject: &str,
+        html_body: Option<String>,
+        text_body: Option<String>,
+    ) -> Result<Option<ServerMailSendResult>, AppError> {
+        let Some(server_domain) = self.server_domains.get_active().await? else {
+            return Ok(None);
+        };
+        let noreply_email = format!("noreply@{}", server_domain.domain);
+        let account = match self.accounts.find_active_by_email(&noreply_email).await? {
+            Some(acc) if acc.status == MailAccountStatus::Active => Some(acc),
+            _ => self
+                .accounts
+                .list(Some(server_domain.id), TrashFilter::ActiveOnly)
+                .await?
+                .into_iter()
+                .find(|a| a.status == MailAccountStatus::Active),
+        };
+        let Some(account) = account else {
+            return Ok(None);
+        };
+
+        let result = self
+            .send_server_mail(SendServerMailDto {
+                server_mail_account_id: account.id,
+                to_email: to_email.to_string(),
+                subject: subject.to_string(),
+                html_body,
+                text_body,
+            })
+            .await?;
+        Ok(Some(result))
     }
 }
 

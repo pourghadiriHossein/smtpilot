@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -10,12 +11,14 @@ use uuid::Uuid;
 use smtpilot_domain::{
     build_storage_key, sanitize_storage_filename, AppError, DispatchPayload, DkimSigner,
     DomainDnsStatus, EmailAttachmentInput, IpPoolRepository, IpStatus, MailAccountRepository,
-    MailAccountStatus, MailLog, MailLogRepository, MailLogStatus, MailTransport,
-    ManagedDomainRepository, Media, MediaRepository, MimeComposeInput, MimeComposer, ObjectStorage,
-    ObjectUploadInput, SendingIp, SendingIpRepository, ServerRepository, SettingRepository,
-    StreamType, SuppressionRepository, TrashFilter,
+    MailAccountStatus, MailLog, MailLogRepository, MailLogStatus, MailLogWithStorage,
+    MailTransport, ManagedDomainRepository, Media, MediaOwnerScope, MediaRepository,
+    MimeComposeInput, MimeComposer, ObjectStorage, ObjectUploadInput, SendingIp,
+    SendingIpRepository, ServerRepository, SettingRepository, StreamType, SuppressionRepository,
+    TrashFilter,
 };
 
+use crate::asset_service::AssetService;
 use crate::dtos::SendMailboxEmailDto;
 
 #[derive(Debug, Default, Clone)]
@@ -24,6 +27,7 @@ pub struct MailLogListFilter {
     pub to_email: Option<String>,
     pub status: Option<String>,
     pub mail_account_id: Option<Uuid>,
+    pub has_attachments: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -47,6 +51,7 @@ pub struct MailSendService {
     object_storage: Arc<dyn ObjectStorage>,
     servers: Arc<dyn ServerRepository>,
     media_repo: Arc<dyn MediaRepository>,
+    asset: Arc<AssetService>,
 }
 
 impl MailSendService {
@@ -65,6 +70,7 @@ impl MailSendService {
         object_storage: Arc<dyn ObjectStorage>,
         servers: Arc<dyn ServerRepository>,
         media_repo: Arc<dyn MediaRepository>,
+        asset: Arc<AssetService>,
     ) -> Self {
         Self {
             mail_logs,
@@ -80,6 +86,7 @@ impl MailSendService {
             object_storage,
             servers,
             media_repo,
+            asset,
         }
     }
 
@@ -136,6 +143,57 @@ impl MailSendService {
             .collect())
     }
 
+    pub async fn list_with_storage(
+        &self,
+        owner_user_id: Option<Uuid>,
+        trash: TrashFilter,
+        filter: &MailLogListFilter,
+    ) -> Result<Vec<MailLogWithStorage>, AppError> {
+        let logs = self.list(owner_user_id, trash, filter).await?;
+        let media_items = match owner_user_id {
+            Some(uid) => self.media_repo.list_active_by_user(uid).await?,
+            None => self.media_repo.list_active().await?,
+        };
+
+        let mut stats_by_log: HashMap<Uuid, (i64, usize)> = HashMap::new();
+        for m in media_items {
+            if let Some(log_id) = m.mail_log_id {
+                let entry = stats_by_log.entry(log_id).or_insert((0, 0));
+                entry.0 = entry.0.saturating_add(m.size);
+                entry.1 += 1;
+            }
+        }
+
+        let mut enriched: Vec<MailLogWithStorage> = logs
+            .into_iter()
+            .filter_map(|log| {
+                let (storage_bytes, attachment_media_count) =
+                    stats_by_log.get(&log.id).copied().unwrap_or((0, 0));
+                if filter.has_attachments == Some(true) && attachment_media_count == 0 {
+                    return None;
+                }
+                if filter.has_attachments == Some(false) && attachment_media_count > 0 {
+                    return None;
+                }
+                Some(MailLogWithStorage {
+                    log,
+                    storage_bytes,
+                    attachment_media_count,
+                })
+            })
+            .collect();
+
+        if filter.has_attachments == Some(true) {
+            enriched.sort_by(|a, b| {
+                b.storage_bytes
+                    .cmp(&a.storage_bytes)
+                    .then_with(|| b.log.created_at.cmp(&a.log.created_at))
+            });
+        }
+
+        Ok(enriched)
+    }
+
     pub async fn get_by_id(
         &self,
         owner_user_id: Option<Uuid>,
@@ -153,6 +211,19 @@ impl MailSendService {
             }
         }
         Ok(log)
+    }
+
+    pub async fn delete(
+        &self,
+        owner_user_id: Option<Uuid>,
+        id: Uuid,
+    ) -> Result<(), AppError> {
+        let _ = self.get_by_id(owner_user_id, id).await?;
+        if !self.mail_logs.soft_delete(id).await? {
+            return Err(AppError::NotFound("MailLog".to_string()));
+        }
+        let _ = self.media_repo.soft_delete_by_mail_log_id(id).await?;
+        Ok(())
     }
 
     pub async fn send(
@@ -203,11 +274,20 @@ impl MailSendService {
             }
         }
 
-        if account.status != MailAccountStatus::Active {
-            return Err(AppError::validation_single(
-                "mailAccountId",
-                "Mail account is suspended.",
-            ));
+        match account.status {
+            MailAccountStatus::Active => {}
+            MailAccountStatus::Inactive => {
+                return Err(AppError::validation_single(
+                    "mailAccountId",
+                    "Mail account is inactive.",
+                ));
+            }
+            MailAccountStatus::Suspended => {
+                return Err(AppError::validation_single(
+                    "mailAccountId",
+                    "Mail account is suspended.",
+                ));
+            }
         }
 
         let domain = self
@@ -230,23 +310,16 @@ impl MailSendService {
             ));
         }
 
-        let sent_today = self.mail_logs.count_sent_today(account.id).await?;
-        if sent_today >= i64::from(account.daily_send_limit) {
-            return Err(AppError::validation_single(
-                "mailAccountId",
-                format!(
-                    "Daily send limit ({}) reached for {}.",
-                    account.daily_send_limit, account.email
-                ),
-            ));
-        }
-
+        let mail_log_id = Uuid::new_v4();
         let decoded_attachments = decode_and_validate_attachments(&dto.attachments)?;
         let total_attachment_bytes: usize = decoded_attachments.iter().map(|a| a.content.len()).sum();
 
         let mut final_html_body = dto.html_body.clone();
         let mut final_text_body = dto.text_body.clone();
         let mime_attachments = if total_attachment_bytes > MAX_INLINE_ATTACHMENT_BYTES {
+            self.asset
+                .ensure_attachment_wallet_capacity(account.user_id)
+                .await?;
             if !self.object_storage.is_configured().await {
                 return Err(AppError::validation_single(
                     "attachments",
@@ -293,7 +366,18 @@ impl MailSendService {
                         mime_type: att.content_type,
                         size,
                         checksum,
-                        meta: json!({ "purpose": "email_attachment", "mailAccountId": account.id }),
+                        owner_scope: MediaOwnerScope::User,
+                        user_id: Some(account.user_id),
+                        mail_account_id: Some(account.id),
+                        server_mail_account_id: None,
+                        mail_log_id: Some(mail_log_id),
+                        purpose: "email_attachment".to_string(),
+                        is_billable: true,
+                        meta: json!({
+                            "purpose": "email_attachment",
+                            "mailAccountId": account.id,
+                            "mailLogId": mail_log_id
+                        }),
                         created_at: now,
                         updated_at: now,
                         deleted_at: None,
@@ -406,7 +490,12 @@ impl MailSendService {
             (fallback_ip, fallback_ehlo)
         };
 
-        let dispatch = self
+        let held_pilo = self
+            .asset
+            .hold_pilo_for_send(account.user_id, account.id, mail_log_id)
+            .await?;
+
+        let dispatch = match self
             .transport
             .send(DispatchPayload {
                 source_ip,
@@ -415,7 +504,27 @@ impl MailSendService {
                 to_email: to_email.clone(),
                 signed_rfc822: signed_rfc822.clone(),
             })
-            .await?;
+            .await
+        {
+            Ok(d) => d,
+            Err(err) => {
+                if let Some(ref held) = held_pilo {
+                    let _ = self.asset.refund_held_pilo(held.id, &err.to_string()).await;
+                }
+                return Err(err);
+            }
+        };
+
+        if let Some(ref held) = held_pilo {
+            if dispatch.delivered {
+                let _ = self.asset.commit_held_pilo(held.id).await;
+            } else {
+                let _ = self
+                    .asset
+                    .refund_held_pilo(held.id, &dispatch.smtp_response)
+                    .await;
+            }
+        }
 
         if let Some(mut ip) = selected_ip.take() {
             ip.sent_today += 1;
@@ -433,7 +542,7 @@ impl MailSendService {
 
         let now = Utc::now();
         let log = MailLog {
-            id: Uuid::new_v4(),
+            id: mail_log_id,
             mail_account_id: account.id,
             domain_id: domain.id,
             user_id: account.user_id,

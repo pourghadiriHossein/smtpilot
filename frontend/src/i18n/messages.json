@@ -1366,5 +1366,293 @@
   "passwordMin8Chars": {
     "en": "At least 8 characters",
     "fa": "حداقل ۸ کاراکتر"
+  },
+  "statusActive": {
+    "en": "Active",
+    "fa": "فعال"
+  },
+  "statusInactive": {
+    "en": "Inactive",
+    "fa": "غیرفعال"
+  },
+  "statusSuspended": {
+    "en": "Suspended",
+    "fa": "مسدود (ادمین)"
+  },
+  "suspendedByAdminHint": {
+    "en": "Suspended by admin",
+    "fa": "مسدودشده توسط مدیر"
+  },
+  "withAttachmentsOnly": {
+    "en": "With attachments only",
+    "fa": "فقط ایمیل‌های دارای پیوست"
+  },
+  "storageSize": {
+    "en": "Storage",
+    "fa": "حجم"
+  },
+  "mailLogDeleted": {
+    "en": "Mail log and linked attachments deleted.",
+    "fa": "پیام و پیوست‌های ذخیره‌شده آن حذف شدند."
+  },
+  "deleteMailLogConfirm": {
+    "en": "Delete this message log and release its attachment storage?",
+    "fa": "این پیام و فایل‌های پیوست آن حذف و حجم اشغال‌شده آزاد شود؟"
+  },
+  "preferredLanguageLabel": {
+    "en": "Preferred Email & Panel Language",
+    "fa": "زبان پیش‌فرض ایمیل‌ها و پنل"
+  },
+  "langFaLabel": {
+    "en": "Persian (فارسی)",
+    "fa": "فارسی (Persian)"
+  },
+  "langEnLabel": {
+    "en": "English",
+    "fa": "انگلیسی (English)"
+  },
+  "notifyPricingChangesLabel": {
+    "en": "Notify me by email on pricing/tariff changes",
+    "fa": "اطلاع‌رسانی ایمیلی هنگام تغییر تعرفه‌ها و قیمت‌ها"
+  },
+  "billingProfileTitle": {
+    "en": "Billing & Invoice Profile (Optional)",
+    "fa": "پروفایل حقیقی / حقوقی (اختیاری - ویژه فاکتور)"
+  },
+  "billingProfileSaved": {
+    "en": "Billing profile saved successfully.",
+    "fa": "اطلاعات پروفایل با موفقیت ذخیره شد."
+  },
+  "profileTypeLabel": {
+    "en": "Account Type",
+    "fa": "نوع شخصیت"
+  },
+  "profileTypeNatural": {
+    "en": "Individual (Natural)",
+    "fa": "حقیقی"
+  },
+  "profileTypeLegal": {
+    "en": "Company (Legal)",
+    "fa": "حقوقی"
+  },
+  "firstNameLabel": {
+    "en": "First Name",
+    "fa": "نام"
+  },
+  "lastNameLabel": {
+    "en": "Last Name",
+    "fa": "نام خانوادگی"
+  },
+  "nationalCodeLabel": {
+    "en": "National Code",
+    "fa": "کد ملی"
+  },
+  "companyNameLabel": {
+    "en": "Company Name",
+    "fa": "نام شرکت / سازمان"
+  },
+  "economicCodeLabel": {
+    "en": "Economic Code",
+    "fa": "کد اقتصادی"
+  },
+  "registrationNumberLabel": {
+    "en": "Registration Number",
+    "fa": "شماره ثبت"
+  },
+  "nationalIdLabel": {
+    "en": "Company National ID",
+    "fa": "شناسه ملی"
+  },
+  "postalCodeLabel": {
+    "en": "Postal Code",
+    "fa": "کد پستی"
+  },
+  "addressLabel": {
+    "en": "Address",
+    "fa": "آدرس"
+  },
+  "notificationsTitle": {
+    "en": "Notifications",
+    "fa": "اعلانات"
+  },
+  "unreadLabel": {
+    "en": "Unread",
+    "fa": "خوانده‌نشده"
+  },
+  "markAllReadBtn": {
+    "en": "Mark all as read",
+    "fa": "خواندن همه"
+  },
+  "markReadBtn": {
+    "en": "Mark read",
+    "fa": "خواندم"
+  },
+  "noNotificationsYet": {
+    "en": "No notifications yet.",
+    "fa": "هنوز اعلانی ثبت نشده است."
+  },
+  "storageUsageTitle": {
+    "en": "Storage Usage",
+    "fa": "مصرف فضای ذخیره‌سازی"
+  },
+  "billableStorageLabel": {
+    "en": "Billable Attachments",
+    "fa": "فضای مشمول هزینه (پیوست‌ها)"
+  },
+  "freeStorageLabel": {
+    "en": "Free Assets (BIMI / System)",
+    "fa": "فضای رایگان (BIMI / سیستم)"
+  },
+  "totalStorageLabel": {
+    "en": "Total Storage",
+    "fa": "کل فضای اشغال‌شده"
+  },
+  "serverStorageLabel": {
+    "en": "Server Storage",
+    "fa": "فضای مصرفی سرور"
+  },
+  "usersStorageLabel": {
+    "en": "Users Storage",
+    "fa": "فضای مصرفی کاربران"
+  },
+  "localVsS3Label": {
+    "en": "Local / S3",
+    "fa": "محلی / S3"
+  },
+  "assetMenuTitle": {
+    "en": "Wallet & Pilo",
+    "fa": "کیف پول و پیلو"
+  },
+  "assetAdminTitle": {
+    "en": "Asset & Billing",
+    "fa": "مالی، کیف پول و پیلو"
+  },
+  "assetPanelSubtitle": {
+    "en": "Manage IRR wallet, central pilo balance, per-mailbox pilo allocations, and transaction ledgers",
+    "fa": "مدیریت کیف پول ریالی، موجودی پیلو مرکزی، شارژ پیلو اکانت‌های ایمیل و تاریخچه تراکنش‌ها"
+  },
+  "irrWalletLabel": {
+    "en": "IRR Wallet Balance",
+    "fa": "موجودی کیف پول ریالی"
+  },
+  "centralPiloLabel": {
+    "en": "Central Pilo Balance",
+    "fa": "موجودی پیلو مرکزی"
+  },
+  "tariffsSummaryLabel": {
+    "en": "Active Tariffs",
+    "fa": "تعرفه‌های فعال"
+  },
+  "convertToPiloTitle": {
+    "en": "Convert IRR Wallet to Pilo",
+    "fa": "تبدیل ریال کیف پول به توکن پیلو"
+  },
+  "piloAmountLabel": {
+    "en": "Pilo Amount",
+    "fa": "تعداد پیلو"
+  },
+  "convertCostHint": {
+    "en": "Total IRR cost: {{cost}} IRR ({{unit}} IRR / pilo)",
+    "fa": "مبلغ قابل کسر: {{cost}} ریال (هر پیلو {{unit}} ریال)"
+  },
+  "convertNowBtn": {
+    "en": "Convert to Pilo",
+    "fa": "تبدیل به پیلو"
+  },
+  "walletConvertedSuccess": {
+    "en": "Converted wallet balance to {{amount}} pilo.",
+    "fa": "مبلغ معادل به {{amount}} پیلو در حساب مرکزی تبدیل شد."
+  },
+  "allocatePiloTitle": {
+    "en": "Allocate Pilo to Mail Account (One-Way)",
+    "fa": "تخصیص پیلو به اکانت ایمیل (یک‌طرفه)"
+  },
+  "selectMailboxLabel": {
+    "en": "Mail Account",
+    "fa": "اکانت ایمیل"
+  },
+  "allocateNowBtn": {
+    "en": "Allocate Pilo",
+    "fa": "تخصیص به اکانت"
+  },
+  "piloAllocatedSuccess": {
+    "en": "Allocated {{amount}} pilo to mailbox.",
+    "fa": "{{amount}} پیلو با موفقیت به اکانت ایمیل اختصاص یافت."
+  },
+  "accountPiloBalancesTitle": {
+    "en": "Mail Account Pilo Balances",
+    "fa": "موجودی پیلو اکانت‌های ایمیل"
+  },
+  "walletTransactionsTitle": {
+    "en": "IRR Wallet Transactions",
+    "fa": "تراکنش‌های کیف پول ریالی"
+  },
+  "piloTransactionsTitle": {
+    "en": "Pilo Ledger Transactions",
+    "fa": "دفتر کل تراکنش‌های پیلو"
+  },
+  "adminGiftTitle": {
+    "en": "Admin Gift Credit (Free IRR / Pilo)",
+    "fa": "هدیه / شارژ رایگان ادمین (ریال یا پیلو)"
+  },
+  "giftAssetTypeLabel": {
+    "en": "Asset Type",
+    "fa": "نوع دارایی"
+  },
+  "giftAmountLabel": {
+    "en": "Amount",
+    "fa": "مقدار"
+  },
+  "giftDescLabel": {
+    "en": "Description (Optional)",
+    "fa": "توضیحات (اختیاری)"
+  },
+  "sendGiftBtn": {
+    "en": "Credit Gift",
+    "fa": "ثبت هدیه"
+  },
+  "giftCreditedSuccess": {
+    "en": "Gift credited successfully.",
+    "fa": "هدیه با موفقیت ثبت و به حساب کاربر اضافه شد."
+  },
+  "runHourlyBillingBtn": {
+    "en": "Run Hourly Storage Billing Now",
+    "fa": "اجرای دستی صورتحساب ساعتی Storage"
+  },
+  "hourlyBillingRanSuccess": {
+    "en": "Hourly billing ran: {{users}} user(s) billed, {{irr}} IRR total.",
+    "fa": "صورتحساب ساعتی اجرا شد: {{users}} کاربر، جمع کسر {{irr}} ریال."
+  },
+  "allWalletsTitle": {
+    "en": "All User Wallets",
+    "fa": "کیف پول تمام کاربران"
+  },
+  "debtBadgeLabel": {
+    "en": "In Debt",
+    "fa": "بدهکار"
+  },
+  "txAmountLabel": {
+    "en": "Amount",
+    "fa": "مبلغ / مقدار"
+  },
+  "txBalanceAfterLabel": {
+    "en": "Balance After",
+    "fa": "مانده"
+  },
+  "txTypeLabel": {
+    "en": "Type",
+    "fa": "نوع"
+  },
+  "txStatusLabel": {
+    "en": "Status",
+    "fa": "وضعیت"
+  },
+  "noTransactionsYet": {
+    "en": "No transactions recorded yet.",
+    "fa": "هنوز تراکنشی ثبت نشده است."
+  },
+  "storagePricingSummary": {
+    "en": "{{price}} IRR / {{unit}} MB / hr · {{sendCost}} pilo / email",
+    "fa": "{{price}} ریال به ازای هر {{unit}} مگابایت در ساعت · {{sendCost}} پیلو برای هر ایمیل"
   }
 }

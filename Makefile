@@ -5,7 +5,7 @@ LOCAL_PG_USER ?= smtpilot
 LOCAL_PG_PASSWORD ?= smtpilot_secret_password
 LOCAL_PG_DB ?= smtpilot
 
-.PHONY: help dev-db dev-db-stop migrate migrate-fresh migrate-fresh-seed seed extract-registries dev-backend dev-frontend dev test
+.PHONY: help dev-db dev-db-stop migrate migrate-fresh migrate-fresh-seed seed extract-registries local-setup dev-backend dev-frontend dev test
 
 help:
 	@echo "smtpilot Makefile targets:"
@@ -16,6 +16,7 @@ help:
 	@echo "  make migrate-fresh-seed  Same as migrate-fresh, then seed demo data"
 	@echo "  make seed                Seed demo data if tenants table is empty"
 	@echo "  make extract-registries  Generate backend/registries/endpoints.json & permissions.json"
+	@echo "  make local-setup         Auto-populate initial server wizard in DB for local dev"
 	@echo "  make dev                 Run backend + frontend together (scripts/dev.sh)"
 	@echo "  make dev-backend         Run Rust API server only"
 	@echo "  make dev-frontend        Run Vite React dev server only"
@@ -53,6 +54,9 @@ seed:
 
 extract-registries:
 	cd backend && cargo run -p smtpilot-api -- extract-registries
+
+local-setup:
+	bash scripts/local-setup.sh
 
 dev-backend:
 	cd backend && cargo run -p smtpilot-api

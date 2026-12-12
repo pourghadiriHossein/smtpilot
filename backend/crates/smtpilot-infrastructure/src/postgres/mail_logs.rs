@@ -127,4 +127,16 @@ impl MailLogRepository for PgStore {
             .map_err(map_db_error)?;
         row_to_mail_log(&row)
     }
+
+    async fn soft_delete(&self, id: Uuid) -> Result<bool, AppError> {
+        let res = sqlx::query(
+            "UPDATE mail_logs SET deleted_at = NOW(), updated_at = NOW() \
+             WHERE id = $1 AND deleted_at IS NULL",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_error)?;
+        Ok(res.rows_affected() > 0)
+    }
 }

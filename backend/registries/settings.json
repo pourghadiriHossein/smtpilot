@@ -204,6 +204,55 @@
       "key": "notifications.alert_on_blacklist",
       "value": "true",
       "meta": { "inputType": "boolean", "requiresRestart": false }
+    },
+    {
+      "category": "billing",
+      "title": "Storage Billing Unit (MB)",
+      "key": "billing.storage_unit_mb",
+      "value": "1",
+      "meta": { "inputType": "number", "requiresRestart": false }
+    },
+    {
+      "category": "billing",
+      "title": "Storage Price Per Unit Per Hour (IRR)",
+      "key": "billing.storage_price_per_unit_hour",
+      "value": "100",
+      "meta": { "inputType": "number", "requiresRestart": false }
+    },
+    {
+      "category": "billing",
+      "title": "Max Attachment Size (MB)",
+      "key": "billing.max_attachment_mb",
+      "value": "15",
+      "meta": { "inputType": "number", "requiresRestart": false }
+    },
+    {
+      "category": "billing",
+      "title": "Pilo Token Unit Price (IRR)",
+      "key": "billing.pilo_unit_price",
+      "value": "1",
+      "meta": { "inputType": "number", "requiresRestart": false }
+    },
+    {
+      "category": "billing",
+      "title": "Email Send Cost (Pilo)",
+      "key": "billing.mail_send_pilo_cost",
+      "value": "1",
+      "meta": { "inputType": "number", "requiresRestart": false }
+    },
+    {
+      "category": "billing",
+      "title": "Debt Domain Block Threshold (MB)",
+      "key": "billing.debt_domain_block_threshold_mb",
+      "value": "10",
+      "meta": { "inputType": "number", "requiresRestart": false }
+    },
+    {
+      "category": "billing",
+      "title": "Debt Grace Period (Days)",
+      "key": "billing.debt_grace_days",
+      "value": "5",
+      "meta": { "inputType": "number", "requiresRestart": false }
     }
   ]
 }

@@ -1,7 +1,9 @@
 use smtpilot_domain::{
     AppError, DnsRecordType, DnsRecordVerificationStatus, DomainDnsStatus, InboundEventType,
-    IpStatus, MailAccountStatus, MailLogStatus, ManagedDomainStatus, ServerSslStatus, ServerStatus,
-    SettingCategory, StreamType, SuppressionReason, TrashFilter, UserStatus,
+    IpStatus, JobStatus, Language, MailAccountStatus, MailLogStatus, ManagedDomainStatus,
+    MediaOwnerScope, PiloTransactionStatus, PiloTransactionType, ServerSslStatus, ServerStatus,
+    SettingCategory, StreamType, SuppressionReason, TrashFilter, UserProfileType, UserStatus,
+    WalletStatus, WalletTransactionType,
 };
 
 pub(crate) fn trash_sql(filter: TrashFilter) -> &'static str {
@@ -192,6 +194,76 @@ pub fn server_ssl_status_to_db(v: &ServerSslStatus) -> &'static str {
 pub fn server_ssl_status_from_db(s: &str) -> Result<ServerSslStatus, AppError> {
     ServerSslStatus::parse(s)
         .ok_or_else(|| AppError::Internal(format!("Unknown server ssl status '{}'.", s)))
+}
+
+pub(crate) fn language_to_db(v: Language) -> &'static str {
+    v.as_str()
+}
+
+pub(crate) fn language_from_db(s: &str) -> Result<Language, AppError> {
+    Language::parse(s).ok_or_else(|| AppError::Internal(format!("Unknown language '{}'.", s)))
+}
+
+pub(crate) fn media_owner_scope_to_db(v: MediaOwnerScope) -> &'static str {
+    v.as_str()
+}
+
+pub(crate) fn media_owner_scope_from_db(s: &str) -> Result<MediaOwnerScope, AppError> {
+    MediaOwnerScope::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown media owner scope '{}'.", s)))
+}
+
+pub(crate) fn user_profile_type_to_db(v: UserProfileType) -> &'static str {
+    v.as_str()
+}
+
+pub(crate) fn user_profile_type_from_db(s: &str) -> Result<UserProfileType, AppError> {
+    UserProfileType::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown user profile type '{}'.", s)))
+}
+
+pub(crate) fn job_status_to_db(v: JobStatus) -> &'static str {
+    v.as_str()
+}
+
+pub(crate) fn job_status_from_db(s: &str) -> Result<JobStatus, AppError> {
+    JobStatus::parse(s).ok_or_else(|| AppError::Internal(format!("Unknown job status '{}'.", s)))
+}
+
+pub(crate) fn wallet_status_to_db(v: WalletStatus) -> &'static str {
+    v.as_str()
+}
+
+pub(crate) fn wallet_status_from_db(s: &str) -> Result<WalletStatus, AppError> {
+    WalletStatus::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown wallet status '{}'.", s)))
+}
+
+pub(crate) fn wallet_tx_type_to_db(v: WalletTransactionType) -> &'static str {
+    v.as_str()
+}
+
+pub(crate) fn wallet_tx_type_from_db(s: &str) -> Result<WalletTransactionType, AppError> {
+    WalletTransactionType::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown wallet transaction type '{}'.", s)))
+}
+
+pub(crate) fn pilo_tx_type_to_db(v: PiloTransactionType) -> &'static str {
+    v.as_str()
+}
+
+pub(crate) fn pilo_tx_type_from_db(s: &str) -> Result<PiloTransactionType, AppError> {
+    PiloTransactionType::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown pilo transaction type '{}'.", s)))
+}
+
+pub(crate) fn pilo_tx_status_to_db(v: PiloTransactionStatus) -> &'static str {
+    v.as_str()
+}
+
+pub(crate) fn pilo_tx_status_from_db(s: &str) -> Result<PiloTransactionStatus, AppError> {
+    PiloTransactionStatus::parse(s)
+        .ok_or_else(|| AppError::Internal(format!("Unknown pilo transaction status '{}'.", s)))
 }
 
 #[cfg(test)]

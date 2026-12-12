@@ -24,7 +24,8 @@ const CATEGORIES: SettingCategory[] = [
   "seo",
   "security",
   "mail",
-  "notifications"
+  "notifications",
+  "billing"
 ];
 
 interface SettingsPanelProps {

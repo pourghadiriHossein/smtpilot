@@ -6,6 +6,7 @@ pub enum PlatformService {
     Ags,
     Domain,
     Mail,
+    Asset,
 }
 
 impl PlatformService {
@@ -14,6 +15,7 @@ impl PlatformService {
             Self::Ags => "ags",
             Self::Domain => "domain",
             Self::Mail => "mail",
+            Self::Asset => "asset",
         }
     }
 
@@ -22,6 +24,7 @@ impl PlatformService {
             "ags" => Some(Self::Ags),
             "domain" => Some(Self::Domain),
             "mail" => Some(Self::Mail),
+            "asset" => Some(Self::Asset),
             _ => None,
         }
     }
@@ -163,6 +166,7 @@ pub enum SettingCategory {
     Security,
     Mail,
     Notifications,
+    Billing,
 }
 
 impl SettingCategory {
@@ -175,6 +179,7 @@ impl SettingCategory {
             Self::Security => "security",
             Self::Mail => "mail",
             Self::Notifications => "notifications",
+            Self::Billing => "billing",
         }
     }
 
@@ -187,6 +192,7 @@ impl SettingCategory {
             "security" => Some(Self::Security),
             "mail" => Some(Self::Mail),
             "notifications" => Some(Self::Notifications),
+            "billing" => Some(Self::Billing),
             _ => None,
         }
     }
@@ -433,6 +439,7 @@ impl DnsRecordVerificationStatus {
 #[serde(rename_all = "lowercase")]
 pub enum MailAccountStatus {
     Active,
+    Inactive,
     Suspended,
 }
 
@@ -440,6 +447,7 @@ impl MailAccountStatus {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Active => "active",
+            Self::Inactive => "inactive",
             Self::Suspended => "suspended",
         }
     }
@@ -447,7 +455,86 @@ impl MailAccountStatus {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "active" => Some(Self::Active),
+            "inactive" => Some(Self::Inactive),
             "suspended" => Some(Self::Suspended),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaOwnerScope {
+    User,
+    Server,
+}
+
+impl MediaOwnerScope {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Server => "server",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "user" => Some(Self::User),
+            "server" => Some(Self::Server),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UserProfileType {
+    Natural,
+    Legal,
+}
+
+impl UserProfileType {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Natural => "natural",
+            Self::Legal => "legal",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "natural" => Some(Self::Natural),
+            "legal" => Some(Self::Legal),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobStatus {
+    Pending,
+    Processing,
+    Completed,
+    Failed,
+}
+
+impl JobStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Processing => "processing",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "processing" => Some(Self::Processing),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
             _ => None,
         }
     }
@@ -483,6 +570,129 @@ impl MailLogStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WalletStatus {
+    Active,
+    Frozen,
+}
+
+impl WalletStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Frozen => "frozen",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "active" => Some(Self::Active),
+            "frozen" => Some(Self::Frozen),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WalletTransactionType {
+    Deposit,
+    StorageHourlyCharge,
+    PiloPurchase,
+    AdminGift,
+    AdminAdjustment,
+    Refund,
+}
+
+impl WalletTransactionType {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Deposit => "deposit",
+            Self::StorageHourlyCharge => "storage_hourly_charge",
+            Self::PiloPurchase => "pilo_purchase",
+            Self::AdminGift => "admin_gift",
+            Self::AdminAdjustment => "admin_adjustment",
+            Self::Refund => "refund",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "deposit" => Some(Self::Deposit),
+            "storage_hourly_charge" => Some(Self::StorageHourlyCharge),
+            "pilo_purchase" => Some(Self::PiloPurchase),
+            "admin_gift" => Some(Self::AdminGift),
+            "admin_adjustment" => Some(Self::AdminAdjustment),
+            "refund" => Some(Self::Refund),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PiloTransactionType {
+    ConvertFromWallet,
+    AllocateToAccount,
+    ReceiveFromCentral,
+    MailSendCharge,
+    Refund,
+    AdminGift,
+}
+
+impl PiloTransactionType {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::ConvertFromWallet => "convert_from_wallet",
+            Self::AllocateToAccount => "allocate_to_account",
+            Self::ReceiveFromCentral => "receive_from_central",
+            Self::MailSendCharge => "mail_send_charge",
+            Self::Refund => "refund",
+            Self::AdminGift => "admin_gift",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "convert_from_wallet" => Some(Self::ConvertFromWallet),
+            "allocate_to_account" => Some(Self::AllocateToAccount),
+            "receive_from_central" => Some(Self::ReceiveFromCentral),
+            "mail_send_charge" => Some(Self::MailSendCharge),
+            "refund" => Some(Self::Refund),
+            "admin_gift" => Some(Self::AdminGift),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PiloTransactionStatus {
+    Held,
+    Committed,
+    Refunded,
+}
+
+impl PiloTransactionStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::Committed => "committed",
+            Self::Refunded => "refunded",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "held" => Some(Self::Held),
+            "committed" => Some(Self::Committed),
+            "refunded" => Some(Self::Refunded),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,6 +703,7 @@ mod tests {
             PlatformService::Ags,
             PlatformService::Domain,
             PlatformService::Mail,
+            PlatformService::Asset,
         ] {
             assert_eq!(PlatformService::parse(svc.as_str()), Some(svc));
         }
@@ -500,6 +711,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&PlatformService::Ags).unwrap(), "\"ags\"");
         assert_eq!(serde_json::to_string(&PlatformService::Domain).unwrap(), "\"domain\"");
         assert_eq!(serde_json::to_string(&PlatformService::Mail).unwrap(), "\"mail\"");
+        assert_eq!(serde_json::to_string(&PlatformService::Asset).unwrap(), "\"asset\"");
     }
 
     #[test]
@@ -546,10 +758,11 @@ mod tests {
             SettingCategory::Security,
             SettingCategory::Mail,
             SettingCategory::Notifications,
+            SettingCategory::Billing,
         ] {
             assert_eq!(SettingCategory::parse(cat.as_str()), Some(cat));
         }
-        assert_eq!(SettingCategory::parse("billing"), None);
+        assert_eq!(SettingCategory::parse("unknown_category"), None);
         assert_eq!(serde_json::to_string(&SettingCategory::Dns).unwrap(), "\"dns\"");
         assert_eq!(serde_json::to_string(&SettingCategory::Seo).unwrap(), "\"seo\"");
         assert_eq!(serde_json::to_string(&SettingCategory::Ssl).unwrap(), "\"ssl\"");

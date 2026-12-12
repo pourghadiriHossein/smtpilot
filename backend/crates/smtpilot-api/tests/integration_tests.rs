@@ -13,8 +13,8 @@ use smtpilot_api::{
 };
 use smtpilot_domain::{
     AppError, AuthenticatedSubject, CertbotInstallResult, CertbotIssueInput, CertbotIssueResult,
-    CertbotManager, CertbotStatus, DnsInspector, DomainDnsReport, IpReputationReport,
-    PanelDomainDnsReport, SendingIp, TokenAuthenticator,
+    CertbotManager, CertbotStatus, DispatchPayload, DispatchResult, DnsInspector, DomainDnsReport,
+    IpReputationReport, MailTransport, PanelDomainDnsReport, SendingIp, TokenAuthenticator,
 };
 use smtpilot_infrastructure::{
     Argon2PasswordHasher, BearerStubAuthenticator, DryRunOrSmtpTransport, Hs256TokenService,
@@ -759,7 +759,7 @@ async fn registry_sync_populates_tables_and_resyncs_cleanly() {
         .list_endpoints_with_permissions()
         .await
         .unwrap();
-    assert_eq!(items.len(), 100);
+    assert_eq!(items.len(), 121);
     let pool_show = items
         .iter()
         .find(|i| i.endpoint.method == "get" && i.endpoint.path == r"^api/v1/ip\-pools/[^/]+$")
@@ -787,7 +787,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(first.created, "[memory] first bootstrap creates admin");
-    assert_eq!(first.assigned_permissions_count, 67);
+    assert_eq!(first.assigned_permissions_count, 75);
 
     let second = mem_state
         .bootstrap_ags_access(
@@ -801,7 +801,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .expect("bootstrap result");
     assert!(!second.created, "[memory] ignores duplicate by email");
     assert_eq!(second.user_id, first.user_id);
-    assert_eq!(second.assigned_permissions_count, 67);
+    assert_eq!(second.assigned_permissions_count, 75);
 
     let third = mem_state
         .bootstrap_ags_access(
@@ -831,7 +831,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
         .unwrap()
         .expect("bootstrap result");
     assert!(created_email_only.created);
-    assert_eq!(created_email_only.assigned_permissions_count, 67);
+    assert_eq!(created_email_only.assigned_permissions_count, 75);
 
     // 3. Postgres backend when TEST_DATABASE_URL is set
     if let Ok(admin_url) = std::env::var("TEST_DATABASE_URL") {
@@ -867,7 +867,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .unwrap()
                 .expect("pg bootstrap");
             assert!(pg_first.created, "[postgres] first bootstrap creates admin");
-            assert_eq!(pg_first.assigned_permissions_count, 67);
+            assert_eq!(pg_first.assigned_permissions_count, 75);
 
             let pg_second = pg_state
                 .bootstrap_ags_access(
@@ -881,7 +881,7 @@ async fn ags_bootstrap_syncs_super_admin_and_ignores_existing_admin() {
                 .expect("pg bootstrap");
             assert!(!pg_second.created, "[postgres] ignores duplicate by email");
             assert_eq!(pg_second.user_id, pg_first.user_id);
-            assert_eq!(pg_second.assigned_permissions_count, 67);
+            assert_eq!(pg_second.assigned_permissions_count, 75);
         }
     }
 }
@@ -2472,9 +2472,7 @@ async fn test_mail_accounts_lifecycle_and_domain_gates() {
             "domainId": domain_id_str,
             "localPart": "Info",
             "displayName": "Info Desk",
-            "password": "MailPassword123!",
-            "quotaMb": 2048,
-            "dailySendLimit": 1000
+            "password": "MailPassword123!"
         })),
         Some(&user1_header),
     )
@@ -2482,6 +2480,8 @@ async fn test_mail_accounts_lifecycle_and_domain_gates() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body["data"]["mailAccount"]["email"], "info@mailbox.example.com");
     assert!(body["data"]["mailAccount"].get("passwordHash").is_none());
+    assert!(body["data"]["mailAccount"].get("quotaMb").is_none());
+    assert!(body["data"]["mailAccount"].get("dailySendLimit").is_none());
     let account_id = body["data"]["mailAccount"]["id"].as_str().unwrap().to_string();
     let created_updated_at = body["data"]["mailAccount"]["updatedAt"].as_str().unwrap().to_string();
 
@@ -2505,19 +2505,19 @@ async fn test_mail_accounts_lifecycle_and_domain_gates() {
         &app,
         "PATCH",
         &format!("/api/v1/my-mail-accounts/{account_id}"),
-        Some(json!({ "quotaMb": 2048 })),
+        Some(json!({ "displayName": "Info Desk" })),
         Some(&user1_header),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["data"]["mailAccount"]["updatedAt"], created_updated_at);
 
-    // 8. Explicit null on required quotaMb -> 422
+    // 8. Explicit null on required acceptReplies -> 422
     let (status, _) = send_req_with_auth(
         &app,
         "PATCH",
         &format!("/api/v1/my-mail-accounts/{account_id}"),
-        Some(json!({ "quotaMb": null })),
+        Some(json!({ "acceptReplies": null })),
         Some(&user1_header),
     )
     .await;
@@ -2653,7 +2653,7 @@ async fn test_mailbox_http_send_and_logs() {
     dom.dns_status = smtpilot_domain::DomainDnsStatus::Verified;
     domain_repo.save_domain(dom).await.unwrap();
 
-    // 3. Create mailbox with dailySendLimit = 1
+    // 3. Create mailbox
     let (status, body) = send_req_with_auth(
         &app,
         "POST",
@@ -2662,8 +2662,7 @@ async fn test_mailbox_http_send_and_logs() {
             "domainId": domain_id_str,
             "localPart": "hello",
             "displayName": "Hello Sender",
-            "password": "MailPassword123!",
-            "dailySendLimit": 1
+            "password": "MailPassword123!"
         })),
         Some(&user1_header),
     )
@@ -2716,22 +2715,6 @@ async fn test_mailbox_http_send_and_logs() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-
-    // 6. Daily limit reached -> 422
-    let (status, _) = send_req_with_auth(
-        &app,
-        "POST",
-        "/api/v1/my-mail/send",
-        Some(json!({
-            "mailAccountId": mailbox_id,
-            "toEmail": "recipient@external.test",
-            "subject": "Second today",
-            "textBody": "Over limit"
-        })),
-        Some(&user1_header),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // 7. Logs visible in /my-mail/logs and /mail/logs
     let (status, body) = send_req_with_auth(
@@ -2787,16 +2770,6 @@ async fn test_mailbox_http_send_and_logs() {
     assert!(sup_send_body.to_string().contains("suppression list"));
 
     // 7c. Stream-based IP pool selection (transactional -> uses seeded transactional IP)
-    let (status, _) = send_req_with_auth(
-        &app,
-        "PATCH",
-        &format!("/api/v1/my-mail-accounts/{mailbox_id}"),
-        Some(json!({ "dailySendLimit": 10 })),
-        Some(&user1_header),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
     let (status, stream_send_body) = send_req_with_auth(
         &app,
         "POST",
@@ -2820,15 +2793,16 @@ async fn test_mailbox_http_send_and_logs() {
         "expected seeded transactional IP ehlo in smtpResponse, got: {smtp_resp}"
     );
 
-    // 8. Suspend mailbox -> send returns 422
-    send_req_with_auth(
+    // 8. Admin suspends mailbox -> send returns 422
+    let (suspend_status, _) = send_req_with_auth(
         &app,
         "PATCH",
-        &format!("/api/v1/my-mail-accounts/{mailbox_id}"),
+        &format!("/api/v1/mail-accounts/{mailbox_id}"),
         Some(json!({ "status": "suspended" })),
-        Some(&user1_header),
+        Some(&admin_header),
     )
     .await;
+    assert_eq!(suspend_status, StatusCode::OK);
 
     let (status, _) = send_req_with_auth(
         &app,
@@ -3105,8 +3079,8 @@ async fn server_setup_wizard_and_inactive_login_guard() {
     assert!(accounts.iter().any(|a| {
         a["email"] == "noreply@setup.smtpilot.test"
             && a["displayName"] == "SMTPilot"
-            && a["quotaMb"] == 1024
-            && a["dailySendLimit"] == 500
+            && a.get("quotaMb").is_none()
+            && a.get("dailySendLimit").is_none()
             && a["acceptReplies"] == false
             && a["status"] == "active"
     }));
@@ -3239,8 +3213,6 @@ async fn server_setup_wizard_and_inactive_login_guard() {
             "localPart": "support",
             "displayName": "Support",
             "password": "password123",
-            "quotaMb": 2048,
-            "dailySendLimit": 1000,
             "acceptReplies": true
         })),
         Some(&admin_header),
@@ -3474,6 +3446,13 @@ async fn media_cleanup_purges_soft_deleted_with_and_without_files() {
             mime_type: "text/plain".to_string(),
             size: 11,
             checksum: "abc".to_string(),
+            owner_scope: smtpilot_domain::MediaOwnerScope::Server,
+            user_id: None,
+            mail_account_id: None,
+            server_mail_account_id: None,
+            mail_log_id: None,
+            purpose: "cleanup_test".to_string(),
+            is_billable: false,
             meta: json!({}),
             created_at: now,
             updated_at: now,
@@ -3492,6 +3471,13 @@ async fn media_cleanup_purges_soft_deleted_with_and_without_files() {
             mime_type: "text/plain".to_string(),
             size: 0,
             checksum: "def".to_string(),
+            owner_scope: smtpilot_domain::MediaOwnerScope::Server,
+            user_id: None,
+            mail_account_id: None,
+            server_mail_account_id: None,
+            mail_log_id: None,
+            purpose: "cleanup_test".to_string(),
+            is_billable: false,
             meta: json!({}),
             created_at: now,
             updated_at: now,
@@ -3510,6 +3496,13 @@ async fn media_cleanup_purges_soft_deleted_with_and_without_files() {
             mime_type: "text/plain".to_string(),
             size: 12,
             checksum: "ghi".to_string(),
+            owner_scope: smtpilot_domain::MediaOwnerScope::Server,
+            user_id: None,
+            mail_account_id: None,
+            server_mail_account_id: None,
+            mail_log_id: None,
+            purpose: "cleanup_test".to_string(),
+            is_billable: false,
             meta: json!({}),
             created_at: now,
             updated_at: now,
@@ -3548,4 +3541,893 @@ async fn media_cleanup_purges_soft_deleted_with_and_without_files() {
             .unwrap(),
         b"active bytes"
     );
+}
+
+#[tokio::test]
+async fn local_setup_populates_wizard_with_example_domain_and_storage_flag() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let repos = Repositories::from_store(mem_store.clone());
+    // Use empty store users/servers/domains by starting from a fresh seeded store and clearing server row if any
+    let state = AppState::from_parts(repos, test_adapters());
+    state.sync_registered_endpoints().await.unwrap();
+    state
+        .bootstrap_settings(&smtpilot_api::registry::default_registries_dir())
+        .await
+        .unwrap();
+    state
+        .bootstrap_ags_access(
+            &smtpilot_api::registry::default_registries_dir(),
+            Some("localadmin".to_string()),
+            Some("localadmin@example.com".to_string()),
+            Some("Admin@123456".to_string()),
+        )
+        .await
+        .unwrap();
+
+    // Test with MEDIA_DISK unset / local
+    std::env::remove_var("MEDIA_DISK");
+    let srv = state
+        .server
+        .setup_local_dev_from_env("localadmin@example.com")
+        .await
+        .unwrap();
+    assert_eq!(srv.status, smtpilot_domain::ServerStatus::Active);
+    assert_eq!(srv.domain.as_deref(), Some("example.com"));
+    assert_eq!(srv.mail_hostname.as_deref(), Some("mail.example.com"));
+    assert_eq!(srv.ipv4.as_deref(), Some("127.0.0.1"));
+    assert!(!srv.enforce_domain_only);
+    assert_eq!(srv.storage_disk, "local");
+
+    let (sd_opt, recs) = state.server_mail.get_server_domain_with_records().await.unwrap();
+    let sd = sd_opt.expect("server domain provisioned");
+    assert_eq!(sd.domain, "example.com");
+    assert_eq!(sd.dns_status, smtpilot_domain::DomainDnsStatus::Verified);
+    assert!(!recs.is_empty());
+    assert!(recs
+        .iter()
+        .all(|r| r.verification_status == smtpilot_domain::DnsRecordVerificationStatus::Verified));
+
+    let accounts = state.server_mail.list_accounts().await.unwrap();
+    assert!(accounts.iter().any(|a| a.email == "noreply@example.com" && !a.accept_replies));
+
+    // Admin login works and email is fake-verified
+    let login = state
+        .auth
+        .login_or_register("localadmin@example.com", "Admin@123456", smtpilot_domain::Language::En)
+        .await
+        .unwrap();
+    assert!(login.user.user.email_verify_at.is_some());
+}
+
+#[tokio::test]
+async fn phase1_mail_account_3state_status_profile_notifications_queue_and_storage_usage() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let repos = Repositories::from_store(mem_store.clone());
+    let mut adapters = test_adapters();
+    adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        adapters.token_service.clone(),
+        repos.users.clone(),
+    ));
+    let domain_repo = repos.managed_domains.clone();
+    let media_repo = repos.media.clone();
+    let state = AppState::from_parts(repos, adapters);
+    state.sync_registered_endpoints().await.unwrap();
+    state
+        .bootstrap_settings(&smtpilot_api::registry::default_registries_dir())
+        .await
+        .unwrap();
+    let admin = state
+        .bootstrap_ags_access(
+            &smtpilot_api::registry::default_registries_dir(),
+            Some("phase1admin".to_string()),
+            Some("phase1admin@example.com".to_string()),
+            Some("AdminPass123!".to_string()),
+        )
+        .await
+        .unwrap()
+        .expect("admin bootstrapped");
+    let app = build_router(state.clone());
+
+    let (_, admin_login) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "phase1admin", "password": "AdminPass123!", "language": "en" })),
+    )
+    .await;
+    let admin_header = format!("Bearer {}", admin_login["data"]["token"].as_str().unwrap());
+
+    // 1. Register user with explicit language 'fa' -> persisted on User
+    let (status, user_login) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({
+            "username": "phase1user@example.com",
+            "password": "UserPass123!",
+            "language": "fa"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(user_login["data"]["isNewUser"], true);
+    assert_eq!(user_login["data"]["user"]["preferredLanguage"], "fa");
+    assert_eq!(user_login["data"]["user"]["notifyPricingChanges"], true);
+    let user_id_str = user_login["data"]["user"]["id"].as_str().unwrap().to_string();
+    let user_id = Uuid::parse_str(&user_id_str).unwrap();
+    let user_header = format!("Bearer {}", user_login["data"]["token"].as_str().unwrap());
+
+    // 2. Profile 1-to-1 GET & PATCH (tri-state + no-op preserves updatedAt)
+    let (status, empty_prof) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/auth/profile",
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(empty_prof["data"]["profile"].is_null());
+
+    let (status, prof_created) = send_req_with_auth(
+        &app,
+        "PATCH",
+        "/api/v1/auth/profile",
+        Some(json!({
+            "profileType": "legal",
+            "companyName": "SMTPilot Co",
+            "nationalId": "1010101010",
+            "postalCode": "1234567890"
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(prof_created["data"]["profile"]["profileType"], "legal");
+    assert_eq!(prof_created["data"]["profile"]["companyName"], "SMTPilot Co");
+    let prof_updated_at = prof_created["data"]["profile"]["updatedAt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (status, prof_noop) = send_req_with_auth(
+        &app,
+        "PATCH",
+        "/api/v1/auth/profile",
+        Some(json!({ "companyName": "SMTPilot Co" })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(prof_noop["data"]["profile"]["updatedAt"], prof_updated_at);
+
+    // 3. Provision verified+permitted domain & mail account
+    let (status, dom_body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-domains",
+        Some(json!({ "domain": "phase1mail.example.com" })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let domain_id_str = dom_body["data"]["domain"]["id"].as_str().unwrap().to_string();
+    let domain_id = Uuid::parse_str(&domain_id_str).unwrap();
+    let mut dom = domain_repo.find_domain_by_id(domain_id).await.unwrap().unwrap();
+    dom.admin_permit = true;
+    dom.dns_status = smtpilot_domain::DomainDnsStatus::Verified;
+    domain_repo.save_domain(dom).await.unwrap();
+
+    let (status, acc_body) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail-accounts",
+        Some(json!({
+            "domainId": domain_id_str,
+            "localPart": "billing",
+            "password": "MailPassword123!"
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let acc_id = acc_body["data"]["mailAccount"]["id"].as_str().unwrap().to_string();
+    let acc_uuid = Uuid::parse_str(&acc_id).unwrap();
+
+    // User can toggle active <-> inactive
+    let (status, inactive_res) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-mail-accounts/{acc_id}"),
+        Some(json!({ "status": "inactive" })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(inactive_res["data"]["mailAccount"]["status"], "inactive");
+
+    // Sending from inactive mailbox -> 422
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": acc_id,
+            "toEmail": "someone@external.test",
+            "subject": "Inactive check",
+            "textBody": "Blocked"
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // User cannot suspend their own account -> 422
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-mail-accounts/{acc_id}"),
+        Some(json!({ "status": "suspended" })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Admin suspends account -> user cannot reactivate -> admin reactivates
+    let (status, susp_res) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/mail-accounts/{acc_id}"),
+        Some(json!({ "status": "suspended" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(susp_res["data"]["mailAccount"]["status"], "suspended");
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-mail-accounts/{acc_id}"),
+        Some(json!({ "status": "active" })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, react_res) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/mail-accounts/{acc_id}"),
+        Some(json!({ "status": "active" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(react_res["data"]["mailAccount"]["status"], "active");
+
+    // 4. Gift & allocate pilo, then send mail -> create billable attachment media + free server media -> check storage usage & log delete
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/asset/gift",
+        Some(json!({
+            "userId": user_id_str,
+            "assetType": "pilo",
+            "amount": 5,
+            "description": "Phase 1 test send pilo"
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-asset/allocate-pilo",
+        Some(json!({
+            "mailAccountId": acc_id,
+            "piloAmount": 2
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, send_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": acc_id,
+            "toEmail": "receiver@external.test",
+            "subject": "With Attachment Media",
+            "textBody": "Body"
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let log_id = Uuid::parse_str(send_res["data"]["mailLog"]["id"].as_str().unwrap()).unwrap();
+    let now = chrono::Utc::now();
+    let billable_media_id = Uuid::new_v4();
+    media_repo
+        .save(smtpilot_domain::Media {
+            id: billable_media_id,
+            disk: "s3".to_string(),
+            object_key: "smtpilot/message/att.bin".to_string(),
+            original_name: "att.bin".to_string(),
+            extension: Some("bin".to_string()),
+            mime_type: "application/octet-stream".to_string(),
+            size: 2_097_152,
+            checksum: "chk1".to_string(),
+            owner_scope: smtpilot_domain::MediaOwnerScope::User,
+            user_id: Some(user_id),
+            mail_account_id: Some(acc_uuid),
+            server_mail_account_id: None,
+            mail_log_id: Some(log_id),
+            purpose: "email_attachment".to_string(),
+            is_billable: true,
+            meta: json!({}),
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+    media_repo
+        .save(smtpilot_domain::Media {
+            id: Uuid::new_v4(),
+            disk: "local".to_string(),
+            object_key: "smtpilot/server/logo.svg".to_string(),
+            original_name: "logo.svg".to_string(),
+            extension: Some("svg".to_string()),
+            mime_type: "image/svg+xml".to_string(),
+            size: 4096,
+            checksum: "chk2".to_string(),
+            owner_scope: smtpilot_domain::MediaOwnerScope::Server,
+            user_id: None,
+            mail_account_id: None,
+            server_mail_account_id: None,
+            mail_log_id: None,
+            purpose: "bimi_logo".to_string(),
+            is_billable: false,
+            meta: json!({}),
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+
+    let (status, my_usage) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-storage/usage",
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(my_usage["data"]["usage"]["billableBytes"], 2_097_152);
+    assert_eq!(my_usage["data"]["usage"]["accounts"].as_array().unwrap().len(), 1);
+
+    let (status, admin_usage) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/storage/usage",
+        None,
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(admin_usage["data"]["usage"]["serverBytes"], 4096);
+    assert_eq!(admin_usage["data"]["usage"]["usersBillableBytes"], 2_097_152);
+    assert_eq!(admin_usage["data"]["usage"]["totalBytes"], 2_101_248);
+
+    // Filter logs by hasAttachments=true
+    let (status, att_logs) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-mail/logs?hasAttachments=true",
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(att_logs["data"]["mailLogs"].as_array().unwrap().len(), 1);
+    assert_eq!(att_logs["data"]["mailLogs"][0]["storageBytes"], 2_097_152);
+
+    // Delete mail log -> 204, repeated delete -> 404, linked media soft-deleted
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/my-mail/logs/{log_id}"),
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "DELETE",
+        &format!("/api/v1/my-mail/logs/{log_id}"),
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(media_repo.find_by_id(billable_media_id).await.unwrap().is_none());
+
+    // 5. Notifications + transactional job queue
+    let (status, notif_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/notifications",
+        Some(json!({
+            "userId": user_id_str,
+            "notificationType": "system",
+            "title": "Storage notice",
+            "body": "Your attachment was cleaned up."
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let notif_id = notif_res["data"]["notification"]["id"].as_str().unwrap().to_string();
+
+    let (status, my_notifs) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-notifications",
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(my_notifs["data"]["unreadCount"], 2);
+    assert_eq!(my_notifs["data"]["notifications"][0]["isRead"], false);
+
+    let (status, read_res) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-notifications/{notif_id}/read"),
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read_res["data"]["unreadCount"], 1);
+    assert_eq!(read_res["data"]["notification"]["isRead"], true);
+
+    let processed = state
+        .job_worker
+        .drain_queue("notifications", "test-worker", 10)
+        .await
+        .unwrap();
+    assert_eq!(processed, 2);
+    let _ = admin;
+}
+
+struct FailingMailTransport;
+
+#[async_trait]
+impl MailTransport for FailingMailTransport {
+    async fn send(&self, _payload: DispatchPayload) -> Result<DispatchResult, AppError> {
+        Err(AppError::Internal(
+            "Simulated SMTP relay failure".to_string(),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn phase2_asset_wallet_pilo_hold_commit_refund_hourly_billing_and_5day_purge() {
+    let mem_store = Arc::new(InMemoryStore::seeded());
+    let repos = Repositories::from_store(mem_store.clone());
+    let mut adapters = test_adapters();
+    adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        adapters.token_service.clone(),
+        repos.users.clone(),
+    ));
+    let domain_repo = repos.managed_domains.clone();
+    let media_repo = repos.media.clone();
+    let state = AppState::from_parts(repos, adapters);
+    state.sync_registered_endpoints().await.unwrap();
+    state
+        .bootstrap_settings(&smtpilot_api::registry::default_registries_dir())
+        .await
+        .unwrap();
+    let _admin = state
+        .bootstrap_ags_access(
+            &smtpilot_api::registry::default_registries_dir(),
+            Some("phase2admin".to_string()),
+            Some("phase2admin@example.com".to_string()),
+            Some("AdminPass123!".to_string()),
+        )
+        .await
+        .unwrap()
+        .expect("admin bootstrapped");
+    let app = build_router(state.clone());
+
+    let (_, admin_login) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": "phase2admin", "password": "AdminPass123!", "language": "en" })),
+    )
+    .await;
+    let admin_header = format!("Bearer {}", admin_login["data"]["token"].as_str().unwrap());
+
+    let (status, user_login) = send_req(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({
+            "username": "phase2user@example.com",
+            "password": "UserPass123!",
+            "language": "en"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let user_id_str = user_login["data"]["user"]["id"].as_str().unwrap().to_string();
+    let user_id = Uuid::parse_str(&user_id_str).unwrap();
+    let user_header = format!("Bearer {}", user_login["data"]["token"].as_str().unwrap());
+
+    // 1. Gift 500 IRR & 5 pilo, convert 15 IRR -> 15 central pilo (total 20 central pilo)
+    let (status, gift_irr) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/asset/gift",
+        Some(json!({
+            "userId": user_id_str,
+            "assetType": "irr",
+            "amount": 500,
+            "description": "Welcome IRR gift"
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(gift_irr["data"]["summary"]["wallet"]["balanceIrr"], 500);
+
+    let (status, gift_pilo) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/asset/gift",
+        Some(json!({
+            "userId": user_id_str,
+            "assetType": "pilo",
+            "amount": 5,
+            "description": "Welcome Pilo gift"
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(gift_pilo["data"]["summary"]["piloWallet"]["balance"], 5);
+
+    let (status, converted) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-asset/convert-to-pilo",
+        Some(json!({ "piloAmount": 15 })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(converted["data"]["wallet"]["balanceIrr"], 485);
+    assert_eq!(converted["data"]["piloWallet"]["balance"], 20);
+
+    // 2. Provision verified+permitted domain and mail account, then allocate 10 pilo (1-way)
+    let (status, dom_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-domains",
+        Some(json!({ "domain": "phase2bill.example.com" })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let domain_id = Uuid::parse_str(dom_res["data"]["domain"]["id"].as_str().unwrap()).unwrap();
+    let mut dom = domain_repo.find_domain_by_id(domain_id).await.unwrap().unwrap();
+    dom.admin_permit = true;
+    dom.dns_status = smtpilot_domain::DomainDnsStatus::Verified;
+    domain_repo.save_domain(dom).await.unwrap();
+
+    let (status, acc_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail-accounts",
+        Some(json!({
+            "domainId": domain_id.to_string(),
+            "localPart": "mailer",
+            "password": "MailPassword123!"
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let acc_id = acc_res["data"]["mailAccount"]["id"].as_str().unwrap().to_string();
+
+    let (status, alloc_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-asset/allocate-pilo",
+        Some(json!({
+            "mailAccountId": acc_id,
+            "piloAmount": 10
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(alloc_res["data"]["accountPiloBalance"]["balance"], 10);
+
+    // Update billing.mail_send_pilo_cost from 1 -> 9 (verifies tariff notification + triggers <10% alert in one send)
+    let cost_setting = state
+        .setting_repo
+        .find_active_by_key("billing.mail_send_pilo_cost")
+        .await
+        .unwrap()
+        .expect("billing.mail_send_pilo_cost seeded");
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/settings/{}", cost_setting.id),
+        Some(json!({ "value": "9" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, send_1) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": acc_id,
+            "toEmail": "recipient1@external.test",
+            "subject": "Drop to 10%",
+            "textBody": "Hello"
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(send_1["data"]["mailLog"]["status"], "dry_run");
+
+    // Change cost back to 1 -> next send leaves 0 pilo and auto-deactivates account to inactive
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/settings/{}", cost_setting.id),
+        Some(json!({ "value": "1" })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, send_2) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": acc_id,
+            "toEmail": "recipient2@external.test",
+            "subject": "Exhaust pilo",
+            "textBody": "Last token"
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(send_2["data"]["mailLog"]["status"], "dry_run");
+
+    // Verify account auto-deactivated, and check user notifications include pricing_tariff_changed, pilo_low_balance, pilo_exhausted
+    let (status, my_accs) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-mail-accounts?perPage=50",
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let acc_after = my_accs["data"]["mailAccounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == acc_id)
+        .expect("mail account in list");
+    assert_eq!(acc_after["status"], "inactive");
+
+    let (status, my_notifs) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-notifications?perPage=50",
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let notif_types: Vec<String> = my_notifs["data"]["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["notificationType"].as_str().map(str::to_string))
+        .collect();
+    assert!(notif_types.contains(&"pricing_change".to_string()));
+    assert!(notif_types.contains(&"pilo_low_balance".to_string()));
+    assert!(notif_types.contains(&"pilo_exhausted".to_string()));
+
+    // 3. Test held pilo refund with parentTransactionId on transport failure
+    let (status, _) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/my-asset/allocate-pilo",
+        Some(json!({
+            "mailAccountId": acc_id,
+            "piloAmount": 5
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send_req_with_auth(
+        &app,
+        "PATCH",
+        &format!("/api/v1/my-mail-accounts/{acc_id}"),
+        Some(json!({ "status": "active" })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut fail_adapters = test_adapters();
+    fail_adapters.transport = Arc::new(FailingMailTransport);
+    fail_adapters.authenticator = Arc::new(JwtTokenAuthenticator::new(
+        fail_adapters.token_service.clone(),
+        Repositories::from_store(mem_store.clone()).users.clone(),
+    ));
+    let fail_state = AppState::from_parts(Repositories::from_store(mem_store.clone()), fail_adapters);
+    fail_state.sync_registered_endpoints().await.unwrap();
+    let fail_app = build_router(fail_state);
+
+    let (status, failed_send) = send_req_with_auth(
+        &fail_app,
+        "POST",
+        "/api/v1/my-mail/send",
+        Some(json!({
+            "mailAccountId": acc_id,
+            "toEmail": "bounce@external.test",
+            "subject": "Will fail",
+            "textBody": "Refund please"
+        })),
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let _ = failed_send;
+
+    // Balance should remain 5 and a refunded + refund pair linked via parentTransactionId must exist
+    let (status, pilo_txs) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-asset/pilo-transactions?perPage=50",
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let tx_list = pilo_txs["data"]["piloTransactions"].as_array().unwrap();
+    let hold_refunded = tx_list
+        .iter()
+        .find(|t| t["txType"] == "mail_send_charge" && t["status"] == "refunded")
+        .expect("refunded mail_send_charge tx");
+    let refund_tx = tx_list
+        .iter()
+        .find(|t| t["txType"] == "refund")
+        .expect("refund tx");
+    assert_eq!(refund_tx["parentTransactionId"], hold_refunded["id"]);
+    assert_eq!(refund_tx["amount"], 1);
+
+    let (status, summary_mid) = send_req_with_auth(
+        &app,
+        "GET",
+        "/api/v1/my-asset/summary",
+        None,
+        Some(&user_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let acc_summary_bal = summary_mid["data"]["accountPiloBalances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["mailAccountId"] == acc_id)
+        .expect("account balance entry");
+    assert_eq!(acc_summary_bal["balance"], 5);
+
+    // 4. Hourly storage billing: create 11 MB + 5000 B billable media (~11.0047 MB * 100 = 1100.47 -> floors to 1100 IRR)
+    // Remaining IRR was 485 -> 485 - 1100 = -615 IRR (<0 and >10 MB => revokes domain admin_permit)
+    let now = chrono::Utc::now();
+    let big_bytes: i64 = (11 * 1024 * 1024) + 5_000;
+    media_repo
+        .save(smtpilot_domain::Media {
+            id: Uuid::new_v4(),
+            disk: "s3".to_string(),
+            object_key: "smtpilot/message/big-att.bin".to_string(),
+            original_name: "big-att.bin".to_string(),
+            extension: Some("bin".to_string()),
+            mime_type: "application/octet-stream".to_string(),
+            size: big_bytes,
+            checksum: "bigattchk1".to_string(),
+            owner_scope: smtpilot_domain::MediaOwnerScope::User,
+            user_id: Some(user_id),
+            mail_account_id: Some(Uuid::parse_str(&acc_id).unwrap()),
+            server_mail_account_id: None,
+            mail_log_id: None,
+            purpose: "email_attachment".to_string(),
+            is_billable: true,
+            meta: json!({}),
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+
+    let report1 = state.storage_billing.run_hourly_billing(now).await.unwrap();
+    assert_eq!(report1.users_billed, 1);
+    assert_eq!(report1.total_charged_irr, 1100);
+    assert_eq!(report1.domains_revoked, 1);
+    assert_eq!(report1.warnings_sent, 1);
+
+    // Repeat inside same hour -> idempotent (0 billed)
+    let report_dup = state.storage_billing.run_hourly_billing(now).await.unwrap();
+    assert_eq!(report_dup.users_billed, 0);
+    assert_eq!(report_dup.total_charged_irr, 0);
+
+    // Domain admin_permit must be false with meta.revokedForDebt = true
+    let dom_after_debt = domain_repo.find_domain_by_id(domain_id).await.unwrap().unwrap();
+    assert!(!dom_after_debt.admin_permit);
+    assert_eq!(dom_after_debt.meta["revokedForDebt"], json!(true));
+
+    // Advance 5 days -> day 5 triggers billable media soft-delete purge
+    let day5 = now + chrono::Duration::days(5) + chrono::Duration::hours(1);
+    let report_day5 = state.storage_billing.run_hourly_billing(day5).await.unwrap();
+    assert_eq!(report_day5.users_purged, 1);
+    assert_eq!(report_day5.media_soft_deleted, 1);
+
+    // Active media should no longer contain billable attachment for user
+    let remaining_media = media_repo
+        .list_active_by_user(user_id)
+        .await
+        .unwrap();
+    assert!(remaining_media.is_empty());
+
+    // Repaying debt via IRR gift restores domain admin_permit automatically
+    let (status, repay_res) = send_req_with_auth(
+        &app,
+        "POST",
+        "/api/v1/asset/gift",
+        Some(json!({
+            "userId": user_id_str,
+            "assetType": "irr",
+            "amount": 5000,
+            "description": "Debt settlement gift"
+        })),
+        Some(&admin_header),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(repay_res["data"]["summary"]["wallet"]["balanceIrr"].as_i64().unwrap() > 0);
+
+    let dom_restored = domain_repo.find_domain_by_id(domain_id).await.unwrap().unwrap();
+    assert!(dom_restored.admin_permit);
+    assert!(dom_restored.meta.get("revokedForDebt").is_none());
 }

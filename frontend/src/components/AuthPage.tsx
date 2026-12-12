@@ -136,7 +136,7 @@ export function AuthPage({
 
     setLoading(true);
     try {
-      const res = await api.login(trimmedUser, password);
+      const res = await api.login(trimmedUser, password, lang);
       setStoredToken(res.token);
       onAuthenticated(res.user, res.isNewUser);
     } catch (err) {

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import {
   Activity,
+  Bell,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Globe,
+  HardDrive,
   KeyRound,
   Languages,
   LogOut,
@@ -18,7 +20,8 @@ import {
   Sparkles,
   Sun,
   User as UserIcon,
-  UserCog
+  UserCog,
+  Wallet
 } from "lucide-react";
 import { createTranslator } from "../i18n";
 import { translations, type Lang } from "../i18n/translations";
@@ -26,7 +29,15 @@ import { usePersistedToggle } from "../hooks/usePersistedToggle";
 import type { Theme } from "../hooks/useTheme";
 import type { UserTab } from "../routing/routes";
 import { api } from "../services/api";
-import type { AuthUser, MailLog } from "../types/api";
+import type {
+  AuthUser,
+  MailLog,
+  NotificationItem,
+  UserProfile,
+  UserProfileType,
+  UserStorageUsage
+} from "../types/api";
+import { AssetPanel } from "./AssetPanel";
 import { DashboardShell } from "./DashboardShell";
 import { MailAccountsPanel } from "./MailAccountsPanel";
 import { MailSendPanel } from "./MailSendPanel";
@@ -85,13 +96,37 @@ export function UserDashboard({
   const [myMailboxesTotal, setMyMailboxesTotal] = useState(0);
   const [mySentTotal, setMySentTotal] = useState(0);
   const [myRecentLogs, setMyRecentLogs] = useState<MailLog[]>([]);
+  const [myStorageUsage, setMyStorageUsage] = useState<UserStorageUsage | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   // Profile form state
   const [username, setUsername] = useState(user.username ?? "");
   const [email, setEmail] = useState(user.email ?? "");
   const [countryCode, setCountryCode] = useState(user.countryCode ?? "");
   const [phone, setPhone] = useState(user.phone ?? "");
+  const [preferredLanguage, setPreferredLanguage] = useState<"fa" | "en">(
+    user.preferredLanguage ?? "fa"
+  );
+  const [notifyPricingChanges, setNotifyPricingChanges] = useState<boolean>(
+    user.notifyPricingChanges ?? true
+  );
   const [savingProfile, setSavingProfile] = useState(false);
+
+  // Billing / Entity profile (natural vs legal)
+  const [entityProfile, setEntityProfile] = useState<UserProfile | null>(null);
+  const [profileType, setProfileType] = useState<UserProfileType>("natural");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [nationalCode, setNationalCode] = useState("");
+  const [companyName, setCompanyName] = useState("");
+  const [economicCode, setEconomicCode] = useState("");
+  const [registrationNumber, setRegistrationNumber] = useState("");
+  const [nationalId, setNationalId] = useState("");
+  const [profilePhone, setProfilePhone] = useState("");
+  const [postalCode, setPostalCode] = useState("");
+  const [address, setAddress] = useState("");
+  const [savingBillingProfile, setSavingBillingProfile] = useState(false);
 
   // Email verification OTP state
   const [verifyCode, setVerifyCode] = useState("");
@@ -112,7 +147,38 @@ export function UserDashboard({
     setEmail(user.email ?? "");
     setCountryCode(user.countryCode ?? "");
     setPhone(user.phone ?? "");
+    setPreferredLanguage(user.preferredLanguage ?? "fa");
+    setNotifyPricingChanges(user.notifyPricingChanges ?? true);
   }, [user]);
+
+  useEffect(() => {
+    if (tab !== "settings-profile") return;
+    let active = true;
+    api
+      .getMyProfile()
+      .then((res) => {
+        if (!active) return;
+        const p = res.profile;
+        setEntityProfile(p);
+        if (p) {
+          setProfileType(p.profileType);
+          setFirstName(p.firstName ?? "");
+          setLastName(p.lastName ?? "");
+          setNationalCode(p.nationalCode ?? "");
+          setCompanyName(p.companyName ?? "");
+          setEconomicCode(p.economicCode ?? "");
+          setRegistrationNumber(p.registrationNumber ?? "");
+          setNationalId(p.nationalId ?? "");
+          setProfilePhone(p.phone ?? "");
+          setPostalCode(p.postalCode ?? "");
+          setAddress(p.address ?? "");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [tab]);
 
   useEffect(() => {
     if (tab !== "overview") return;
@@ -121,9 +187,11 @@ export function UserDashboard({
     Promise.all([
       api.listMyDomains({ page: 1, perPage: 100 }),
       api.listMyMailAccounts({ page: 1, perPage: 1 }),
-      api.listMyMailLogs({ page: 1, perPage: 5 })
+      api.listMyMailLogs({ page: 1, perPage: 5 }),
+      api.getMyStorageUsage().catch(() => null),
+      api.listMyNotifications({ page: 1, perPage: 8 }).catch(() => null)
     ])
-      .then(([domRes, accRes, logRes]) => {
+      .then(([domRes, accRes, logRes, storageRes, notifRes]) => {
         if (!active) return;
         setMyDomainsTotal(domRes.meta.total);
         setMyVerifiedDomains(
@@ -132,6 +200,11 @@ export function UserDashboard({
         setMyMailboxesTotal(accRes.meta.total);
         setMySentTotal(logRes.meta.total);
         setMyRecentLogs(logRes.mailLogs);
+        if (storageRes) setMyStorageUsage(storageRes.usage);
+        if (notifRes) {
+          setNotifications(notifRes.notifications);
+          setUnreadCount(notifRes.unreadCount);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -151,6 +224,8 @@ export function UserDashboard({
       email?: string | null;
       countryCode?: string | null;
       phone?: string | null;
+      preferredLanguage?: "fa" | "en";
+      notifyPricingChanges?: boolean;
     } = {};
 
     const nextUsername = username.trim() || null;
@@ -162,6 +237,12 @@ export function UserDashboard({
     if (nextEmail !== (user.email ?? null)) payload.email = nextEmail;
     if (nextCountryCode !== (user.countryCode ?? null)) payload.countryCode = nextCountryCode;
     if (nextPhone !== (user.phone ?? null)) payload.phone = nextPhone;
+    if (preferredLanguage !== (user.preferredLanguage ?? "fa")) {
+      payload.preferredLanguage = preferredLanguage;
+    }
+    if (notifyPricingChanges !== (user.notifyPricingChanges ?? true)) {
+      payload.notifyPricingChanges = notifyPricingChanges;
+    }
 
     setSavingProfile(true);
     try {
@@ -177,6 +258,58 @@ export function UserDashboard({
       setSavingProfile(false);
     }
   };
+
+  const handleSaveBillingProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    setSavingBillingProfile(true);
+    try {
+      const payload = {
+        profileType,
+        firstName: firstName.trim() || null,
+        lastName: lastName.trim() || null,
+        nationalCode: nationalCode.trim() || null,
+        companyName: companyName.trim() || null,
+        economicCode: economicCode.trim() || null,
+        registrationNumber: registrationNumber.trim() || null,
+        nationalId: nationalId.trim() || null,
+        phone: profilePhone.trim() || null,
+        postalCode: postalCode.trim() || null,
+        address: address.trim() || null
+      };
+      const res = await api.updateMyProfile(payload);
+      setEntityProfile(res.profile);
+      setNotice({ type: "ok", text: tr("billingProfileSaved") });
+    } catch (err) {
+      setNotice({ type: "err", text: (err as Error).message });
+    } finally {
+      setSavingBillingProfile(false);
+    }
+  };
+
+  const handleMarkNotificationRead = async (id: string) => {
+    try {
+      const res = await api.markNotificationRead(id);
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === id ? res.notification : n))
+      );
+      setUnreadCount(res.unreadCount);
+    } catch (err) {
+      setNotice({ type: "err", text: (err as Error).message });
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.markAllNotificationsRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      setUnreadCount(0);
+    } catch (err) {
+      setNotice({ type: "err", text: (err as Error).message });
+    }
+  };
+
+  const formatStorageMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 
   const handleSendVerifyEmail = async () => {
     setNotice(null);
@@ -326,6 +459,21 @@ export function UserDashboard({
               >
                 <Activity className="w-4 h-4 shrink-0" />
                 {!collapsed && <span className="truncate">{tr("userOverview")}</span>}
+              </button>
+
+              <button
+                onClick={() => go("my-asset")}
+                title={collapsed ? tr("assetMenuTitle") : undefined}
+                className={`w-full flex items-center ${
+                  collapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3.5 py-2.5"
+                } rounded-xl text-sm font-medium transition cursor-pointer ${
+                  tab === "my-asset"
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                }`}
+              >
+                <Wallet className="w-4 h-4 shrink-0" />
+                {!collapsed && <span className="truncate">{tr("assetMenuTitle")}</span>}
               </button>
 
               {/* Expandable Domain Management Submenu */}
@@ -740,6 +888,101 @@ export function UserDashboard({
               </section>
             )}
 
+            {myStorageUsage && (
+              <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+                <h3 className="text-base font-semibold flex items-center gap-2">
+                  <HardDrive className="w-4 h-4 text-emerald-500" />
+                  {tr("storageUsageTitle")}
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {tr("billableStorageLabel")}
+                    </div>
+                    <div className="text-lg font-bold font-mono mt-1 text-emerald-600 dark:text-emerald-400" dir="ltr">
+                      {formatStorageMb(myStorageUsage.billableBytes)}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {tr("freeStorageLabel")}
+                    </div>
+                    <div className="text-lg font-bold font-mono mt-1" dir="ltr">
+                      {formatStorageMb(myStorageUsage.freeBytes)}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {tr("totalStorageLabel")}
+                    </div>
+                    <div className="text-lg font-bold font-mono mt-1" dir="ltr">
+                      {formatStorageMb(myStorageUsage.totalBytes)}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-semibold flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-emerald-500" />
+                  {tr("notificationsTitle")}
+                  {unreadCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-xs font-mono bg-rose-500 text-white">
+                      {unreadCount} {tr("unreadLabel")}
+                    </span>
+                  )}
+                </h3>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllRead}
+                    className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
+                  >
+                    {tr("markAllReadBtn")}
+                  </button>
+                )}
+              </div>
+              {notifications.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {tr("noNotificationsYet")}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                        n.isRead
+                          ? "bg-slate-50/60 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800"
+                          : "bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-500/30"
+                      }`}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-semibold flex items-center gap-2">
+                          {!n.isRead && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                          )}
+                          <span>{n.title}</span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300">{n.body}</p>
+                      </div>
+                      {!n.isRead && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkNotificationRead(n.id)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium cursor-pointer shrink-0"
+                        >
+                          {tr("markReadBtn")}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
             {myRecentLogs.length > 0 && (
               <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
                 <h3 className="text-base font-semibold">
@@ -827,6 +1070,14 @@ export function UserDashboard({
           />
         )}
 
+        {tab === "my-asset" && (
+          <AssetPanel
+            lang={lang}
+            scope="user"
+            onNotice={(type, text) => setNotice({ type, text })}
+          />
+        )}
+
         {tab === "settings-profile" && (
           <div className="space-y-6">
             <div>
@@ -900,6 +1151,30 @@ export function UserDashboard({
                       />
                     </div>
                   </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      {tr("preferredLanguageLabel")}
+                    </label>
+                    <select
+                      value={preferredLanguage}
+                      onChange={(e) => setPreferredLanguage(e.target.value as "fa" | "en")}
+                      className={inputCls}
+                    >
+                      <option value="fa">{tr("langFaLabel")}</option>
+                      <option value="en">{tr("langEnLabel")}</option>
+                    </select>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={notifyPricingChanges}
+                      onChange={(e) => setNotifyPricingChanges(e.target.checked)}
+                      className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    {tr("notifyPricingChangesLabel")}
+                  </label>
                 </div>
 
                 <div className="pt-2 flex justify-end">
@@ -1001,6 +1276,167 @@ export function UserDashboard({
                 </div>
               </form>
             </div>
+
+            {/* Optional Natural/Legal Entity Profile for future PDF invoices */}
+            <form
+              onSubmit={handleSaveBillingProfile}
+              className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-semibold flex items-center gap-2">
+                  <UserCog className="w-4 h-4 text-emerald-500" />
+                  {tr("billingProfileTitle")}
+                </h3>
+                {entityProfile && (
+                  <span className="text-[11px] font-mono text-slate-400">
+                    {entityProfile.profileType}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {tr("profileTypeLabel")}
+                  </label>
+                  <select
+                    value={profileType}
+                    onChange={(e) => setProfileType(e.target.value as UserProfileType)}
+                    className={inputCls}
+                  >
+                    <option value="natural">{tr("profileTypeNatural")}</option>
+                    <option value="legal">{tr("profileTypeLegal")}</option>
+                  </select>
+                </div>
+
+                {profileType === "natural" ? (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("firstNameLabel")}
+                      </label>
+                      <input
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("lastNameLabel")}
+                      </label>
+                      <input
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("nationalCodeLabel")}
+                      </label>
+                      <input
+                        value={nationalCode}
+                        onChange={(e) => setNationalCode(e.target.value)}
+                        className={`${inputCls} font-mono`}
+                        dir="ltr"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("companyNameLabel")}
+                      </label>
+                      <input
+                        value={companyName}
+                        onChange={(e) => setCompanyName(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("nationalIdLabel")}
+                      </label>
+                      <input
+                        value={nationalId}
+                        onChange={(e) => setNationalId(e.target.value)}
+                        className={`${inputCls} font-mono`}
+                        dir="ltr"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("economicCodeLabel")}
+                      </label>
+                      <input
+                        value={economicCode}
+                        onChange={(e) => setEconomicCode(e.target.value)}
+                        className={`${inputCls} font-mono`}
+                        dir="ltr"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {tr("registrationNumberLabel")}
+                      </label>
+                      <input
+                        value={registrationNumber}
+                        onChange={(e) => setRegistrationNumber(e.target.value)}
+                        className={`${inputCls} font-mono`}
+                        dir="ltr"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {tr("phoneNumber")}
+                  </label>
+                  <input
+                    value={profilePhone}
+                    onChange={(e) => setProfilePhone(e.target.value)}
+                    className={`${inputCls} font-mono`}
+                    dir="ltr"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {tr("postalCodeLabel")}
+                  </label>
+                  <input
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value)}
+                    className={`${inputCls} font-mono`}
+                    dir="ltr"
+                  />
+                </div>
+                <div className="md:col-span-3 space-y-1">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {tr("addressLabel")}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingBillingProfile}
+                  className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {savingBillingProfile ? <ButtonSpinner className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+                  {savingBillingProfile ? tr("saving") : tr("saveChanges")}
+                </button>
+              </div>
+            </form>
           </div>
         )}
     </DashboardShell>

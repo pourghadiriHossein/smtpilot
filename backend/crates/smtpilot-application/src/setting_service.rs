@@ -7,18 +7,37 @@ use uuid::Uuid;
 
 use smtpilot_domain::{
     apply_nullable, apply_required, validate_not_null_when_specified, AppError, PatchField,
-    Setting, SettingCategory, SettingRepository, TrashFilter,
+    Setting, SettingCategory, SettingRepository, TrashFilter, UserRepository, UserStatus,
 };
 
 use crate::dtos::{CreateSettingDto, SeoMetadata, UpdateSettingDto};
+use crate::notification_service::NotificationService;
 
 pub struct SettingService {
     repo: Arc<dyn SettingRepository>,
+    users: Option<Arc<dyn UserRepository>>,
+    notifications: Option<Arc<NotificationService>>,
 }
 
 impl SettingService {
     pub fn new(repo: Arc<dyn SettingRepository>) -> Self {
-        Self { repo }
+        Self {
+            repo,
+            users: None,
+            notifications: None,
+        }
+    }
+
+    pub fn with_notifications(
+        repo: Arc<dyn SettingRepository>,
+        users: Arc<dyn UserRepository>,
+        notifications: Arc<NotificationService>,
+    ) -> Self {
+        Self {
+            repo,
+            users: Some(users),
+            notifications: Some(notifications),
+        }
     }
 
     pub async fn list(
@@ -127,6 +146,7 @@ impl SettingService {
             changed |= apply_required(&mut setting.key, &PatchField::Value(trimmed));
         }
 
+        let prev_value = setting.value.clone();
         let normalized_value = match dto.value {
             PatchField::Unspecified => PatchField::Unspecified,
             PatchField::Null => PatchField::Null,
@@ -149,6 +169,35 @@ impl SettingService {
 
         setting.updated_at = Utc::now();
         let saved = self.repo.save(setting).await?;
+
+        if saved.category == SettingCategory::Billing && saved.value != prev_value {
+            if let (Some(users_repo), Some(notif_svc)) = (&self.users, &self.notifications) {
+                if let Ok(all_users) = users_repo.list_users(TrashFilter::ActiveOnly).await {
+                    for u in all_users {
+                        if u.status == UserStatus::Active && u.notify_pricing_changes {
+                            let _ = notif_svc
+                                .notify_user(
+                                    u.id,
+                                    "pricing_change",
+                                    "Tariff / Pricing Update",
+                                    &format!(
+                                        "Tariff setting '{}' ({}) has been updated to '{}'.",
+                                        saved.title,
+                                        saved.key,
+                                        saved.value.as_deref().unwrap_or("")
+                                    ),
+                                    json!({
+                                        "key": saved.key,
+                                        "newValue": saved.value,
+                                    }),
+                                )
+                                .await;
+                        }
+                    }
+                }
+            }
+        }
+
         Ok(saved.redacted())
     }
 

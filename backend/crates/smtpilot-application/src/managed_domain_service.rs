@@ -13,9 +13,9 @@ use smtpilot_domain::{
     AppError, CertbotInstallResult, CertbotIssueInput, CertbotIssueResult, CertbotManager,
     CertbotStatus, DkimSigner, DnsInspector, DnsRecordType, DnsRecordVerificationStatus,
     DomainDnsRecord, DomainDnsStatus, ManagedDomain, ManagedDomainRepository, ManagedDomainStatus,
-    Media, MediaRepository, ObjectStorage, ObjectUploadInput, PanelDomainDnsReport, PatchField,
-    SendingIp, SendingIpRepository, ServerDomainRepository, ServerRepository, Setting,
-    SettingCategory, SettingRepository, TrashFilter,
+    Media, MediaOwnerScope, MediaRepository, ObjectStorage, ObjectUploadInput,
+    PanelDomainDnsReport, PatchField, SendingIp, SendingIpRepository, ServerDomainRepository,
+    ServerRepository, Setting, SettingCategory, SettingRepository, TrashFilter,
 };
 
 use crate::dtos::{
@@ -443,6 +443,13 @@ impl ManagedDomainService {
                 mime_type: "image/svg+xml".to_string(),
                 size,
                 checksum,
+                owner_scope: MediaOwnerScope::User,
+                user_id: Some(owner_user_id),
+                mail_account_id: None,
+                server_mail_account_id: None,
+                mail_log_id: None,
+                purpose: "bimi_logo".to_string(),
+                is_billable: false,
                 meta: json!({ "purpose": "bimi_logo", "userId": owner_user_id, "url": url }),
                 created_at: now,
                 updated_at: now,

@@ -4,8 +4,9 @@ use uuid::Uuid;
 
 use crate::enums::{
     CodePurpose, CodeStatus, CodeType, DnsRecordType, DnsRecordVerificationStatus, DomainDnsStatus,
-    Language, MailAccountStatus, MailLogStatus, ManagedDomainStatus, PlatformService,
-    ServerSslStatus, ServerStatus, SettingCategory, UserStatus,
+    JobStatus, Language, MailAccountStatus, MailLogStatus, ManagedDomainStatus, MediaOwnerScope,
+    PiloTransactionStatus, PiloTransactionType, PlatformService, ServerSslStatus, ServerStatus,
+    SettingCategory, UserProfileType, UserStatus, WalletStatus, WalletTransactionType,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -178,6 +179,8 @@ pub struct User {
     #[serde(skip_serializing)]
     pub password: String,
     pub status: UserStatus,
+    pub preferred_language: Language,
+    pub notify_pricing_changes: bool,
     pub email_verify_at: Option<DateTime<Utc>>,
     pub phone_verify_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -369,8 +372,6 @@ pub struct MailAccount {
     pub display_name: Option<String>,
     #[serde(skip_serializing)]
     pub password_hash: String,
-    pub quota_mb: i32,
-    pub daily_send_limit: i32,
     pub accept_replies: bool,
     pub status: MailAccountStatus,
     pub last_login_at: Option<DateTime<Utc>>,
@@ -459,8 +460,6 @@ pub struct ServerMailAccount {
     pub display_name: Option<String>,
     #[serde(skip_serializing)]
     pub password_hash: String,
-    pub quota_mb: i32,
-    pub daily_send_limit: i32,
     pub accept_replies: bool,
     pub status: MailAccountStatus,
     pub last_login_at: Option<DateTime<Utc>>,
@@ -522,8 +521,263 @@ pub struct Media {
     pub mime_type: String,
     pub size: i64,
     pub checksum: String,
+    pub owner_scope: MediaOwnerScope,
+    pub user_id: Option<Uuid>,
+    pub mail_account_id: Option<Uuid>,
+    pub server_mail_account_id: Option<Uuid>,
+    pub mail_log_id: Option<Uuid>,
+    pub purpose: String,
+    pub is_billable: bool,
     pub meta: serde_json::Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfile {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub profile_type: UserProfileType,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub national_code: Option<String>,
+    pub company_name: Option<String>,
+    pub economic_code: Option<String>,
+    pub registration_number: Option<String>,
+    pub national_id: Option<String>,
+    pub phone: Option<String>,
+    pub postal_code: Option<String>,
+    pub address: Option<String>,
+    pub meta: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notification {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub notification_type: String,
+    pub title: String,
+    pub body: String,
+    pub is_read: bool,
+    pub read_at: Option<DateTime<Utc>>,
+    pub email_dispatched_at: Option<DateTime<Utc>>,
+    pub meta: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueJob {
+    pub id: Uuid,
+    pub queue: String,
+    pub job_type: String,
+    pub payload: serde_json::Value,
+    pub status: JobStatus,
+    pub attempts: i32,
+    pub max_attempts: i32,
+    pub available_at: DateTime<Utc>,
+    pub locked_at: Option<DateTime<Utc>>,
+    pub locked_by: Option<String>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub last_error: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskStorageStats {
+    pub local_bytes: i64,
+    pub s3_bytes: i64,
+    pub total_bytes: i64,
+    pub file_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountStorageUsage {
+    pub mail_account_id: Uuid,
+    pub user_id: Option<Uuid>,
+    pub billable_bytes: i64,
+    pub free_bytes: i64,
+    pub total_bytes: i64,
+    pub file_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserStorageUsage {
+    pub user_id: Uuid,
+    pub billable_bytes: i64,
+    pub free_bytes: i64,
+    pub total_bytes: i64,
+    pub file_count: i64,
+    pub accounts: Vec<AccountStorageUsage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminStorageUsageReport {
+    pub total_bytes: i64,
+    pub total_billable_bytes: i64,
+    pub total_free_bytes: i64,
+    pub server_bytes: i64,
+    pub users_total_bytes: i64,
+    pub users_billable_bytes: i64,
+    pub by_disk: DiskStorageStats,
+    pub users: Vec<UserStorageUsage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailLogWithStorage {
+    #[serde(flatten)]
+    pub log: MailLog,
+    pub storage_bytes: i64,
+    pub attachment_media_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Wallet {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub currency: String,
+    pub balance_irr: i64,
+    pub status: WalletStatus,
+    pub debt_started_at: Option<DateTime<Utc>>,
+    pub last_debt_warning_day: Option<i16>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletTransaction {
+    pub id: Uuid,
+    pub wallet_id: Uuid,
+    pub user_id: Uuid,
+    pub tx_type: WalletTransactionType,
+    pub amount_irr: i64,
+    pub balance_before: i64,
+    pub balance_after: i64,
+    pub idempotency_key: Option<String>,
+    pub reference_type: Option<String>,
+    pub reference_id: Option<Uuid>,
+    pub description: Option<String>,
+    pub meta: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PiloWallet {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub balance: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailAccountPiloBalance {
+    pub id: Uuid,
+    pub mail_account_id: Uuid,
+    pub user_id: Uuid,
+    pub balance: i64,
+    pub last_allocated_balance: i64,
+    pub low_balance_alert_sent: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PiloTransaction {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub mail_account_id: Option<Uuid>,
+    pub tx_type: PiloTransactionType,
+    pub status: PiloTransactionStatus,
+    pub amount: i64,
+    pub balance_before: i64,
+    pub balance_after: i64,
+    pub parent_transaction_id: Option<Uuid>,
+    pub wallet_transaction_id: Option<Uuid>,
+    pub mail_log_id: Option<Uuid>,
+    pub description: Option<String>,
+    pub meta: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BillingTariffs {
+    pub storage_unit_mb: i64,
+    pub storage_price_per_unit_hour: i64,
+    pub max_attachment_mb: i64,
+    pub pilo_unit_price: i64,
+    pub mail_send_pilo_cost: i64,
+    pub debt_domain_block_threshold_mb: i64,
+    pub debt_grace_days: i64,
+}
+
+impl BillingTariffs {
+    /// Floors fractional IRR storage charges in the customer's favor.
+    pub fn floor_storage_charge_irr(&self, bytes: i64) -> i64 {
+        if bytes <= 0 || self.storage_price_per_unit_hour <= 0 {
+            return 0;
+        }
+        let unit_bytes = (self.storage_unit_mb.max(1) as i128) * 1024 * 1024;
+        let num = (bytes as i128) * (self.storage_price_per_unit_hour as i128);
+        (num / unit_bytes) as i64
+    }
+
+    /// Minimum IRR balance required to store the maximum attachment size for 1 hour.
+    pub fn min_attachment_wallet_irr(&self) -> i64 {
+        if self.storage_price_per_unit_hour <= 0 {
+            return 0;
+        }
+        let unit_mb = self.storage_unit_mb.max(1) as i128;
+        let num = (self.max_attachment_mb.max(1) as i128) * (self.storage_price_per_unit_hour as i128);
+        (num / unit_mb) as i64
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserAssetSummary {
+    pub wallet: Wallet,
+    pub pilo_wallet: PiloWallet,
+    pub account_pilo_balances: Vec<MailAccountPiloBalance>,
+    pub tariffs: BillingTariffs,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HourlyBillingReport {
+    pub hour_key: String,
+    pub users_billed: usize,
+    pub total_charged_irr: i64,
+    pub domains_revoked: usize,
+    pub warnings_sent: usize,
+    pub users_purged: usize,
+    pub media_soft_deleted: u64,
 }

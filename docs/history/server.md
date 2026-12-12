@@ -8,3 +8,11 @@
   - **کاربردی و API:** ایجاد `ServerMailService`، مهاجرت `ServerService` و `AuthService` به استفاده از جداول سرور، مسدودسازی ثبت دامنه سرور توسط کاربران با خطای `422` در `ManagedDomainService`، و ثبت ۸ اندپوینت جدید زیر `/api/v1/server/...` در `controllers/server.rs` (استخراج رجیستری به `100` اندپوینت و `67` مجوز).
   - **BIMI سرور:** ساخت فایل `frontend/public/bimi-logo.svg` مطابق استاندارد SVG Tiny 1.2 Portable/Secure از روی `favicon.svg` و تولید خودکار رکورد `default._bimi.<domain>` (`TXT`) در `ServerMailService::provision_server_domain`.
   - **فرانت‌اند:** افزودن `ServerMailPanel.tsx` و زیرمنوی بازشونده تنظیمات سرور در `AdminDashboard.tsx` (دامنه سرور فقط‌خواندنی با بررسی مجدد و خروجی DNS، مدیریت اکانت‌های سرور و ارسال/لاگ ایمیل سرور) و افزودن `acceptReplies` به `MailAccountsPanel.tsx`.
+
+---
+
+## 📅 2026-12-09 — معافیت اکانت‌های سروری از سهمیه حجمی/توکن ارسال (`pilo`) + اسکریپت `scripts/local-setup.sh`
+- **درخواست:** معافیت دامنه و اکانت‌های سروری از سهمیه فضای ذخیره‌سازی (`quota_mb`) و توکن ارسال روزانه (`pilo` / `daily_send_limit`) مع‌الوصف حفظ محدودیت یکسان حجم پیوست هر ایمیل برای همه، به علاوه ساخت اسکریپت لوکال جهت تکمیل مستقیم ویزارد سرور در دیتابیس.
+- **تغییرات:**
+  - **دیتابیس و بک‌اند:** مایگریشن `20261209000001_DropQuotaAndSendLimitFromServerMailAccounts.sql` برای حذف `quota_mb` و `daily_send_limit` از `server_mail_accounts` و حذف فیلدها/بررسی‌ها از `ServerMailAccount`، `CreateServerMailAccountDto`، `UpdateServerMailAccountDto`، `ServerMailService` و فرانت‌اند (`ServerMailPanel.tsx`).
+  - **راه‌اندازی سریع لوکال:** افزودن زیرفرمان `smtpilot-api local-setup [--force]` (`ServerService::setup_local_dev_from_env`)، اسکریپت `scripts/local-setup.sh` و هدف `make local-setup` برای ساخت ادمین از `ADMIN_*` (با تایید ایمیل جعلی)، ثبت `example.com` / `mail.example.com` / `127.0.0.1` و تایید همه رکوردهای DNS بدون بررسی واقعی، ساخت `otp-pool` + `noreply@example.com`، تنظیم ذخیره‌سازی روی `s3` (در صورت `MEDIA_DISK=s3` همراه با متغیرهای `AWS_*`/`S3_*`) یا `local`، رد کردن SSL و پورت ۲۵ و فعال‌سازی فوری پنل روی IP/localhost.

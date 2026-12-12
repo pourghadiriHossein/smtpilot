@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Filter, Info, Mail, Paperclip, Send, ShieldCheck, X } from "lucide-react";
+import { Filter, Info, Mail, Paperclip, Send, ShieldCheck, Trash2, X } from "lucide-react";
 import { createTranslator, type Lang } from "../i18n";
 import { api } from "../services/api";
 import type { MailAccount, MailLog, PaginationMeta } from "../types/api";
@@ -51,6 +51,8 @@ export function MailSendPanel({
   const [page, setPage] = useState(1);
   const [filterOpen, setFilterOpen] = useState(false);
   const [filters, setFilters] = useState<ActiveFilter[]>([]);
+  const [hasAttachmentsOnly, setHasAttachmentsOnly] = useState(false);
+  const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const activeAccounts = useMemo(
@@ -89,14 +91,19 @@ export function MailSendPanel({
     }
   };
 
-  const loadLogs = async (targetPage = page, activeFilters = filters) => {
+  const loadLogs = async (
+    targetPage = page,
+    activeFilters = filters,
+    attachmentsOnly = hasAttachmentsOnly
+  ) => {
     setLoading(true);
     try {
       const fetcher = scope === "user" ? api.listMyMailLogs : api.listMailLogs;
       const res = await fetcher({
         page: targetPage,
         perPage: 10,
-        filters: toFilterMap(activeFilters)
+        filters: toFilterMap(activeFilters),
+        hasAttachments: attachmentsOnly || undefined
       });
       setLogs(res.mailLogs);
       setMeta(res.meta);
@@ -112,8 +119,30 @@ export function MailSendPanel({
   }, [scope]);
 
   useEffect(() => {
-    loadLogs(page, filters);
-  }, [page, filters, scope]);
+    loadLogs(page, filters, hasAttachmentsOnly);
+  }, [page, filters, hasAttachmentsOnly, scope]);
+
+  const handleDeleteLog = async (logId: string) => {
+    if (!window.confirm(tr("deleteMailLogConfirm"))) return;
+    setDeletingLogId(logId);
+    try {
+      const deleter = scope === "user" ? api.deleteMyMailLog : api.deleteMailLog;
+      await deleter(logId);
+      onNotice("ok", tr("mailLogDeleted"));
+      await loadLogs(page, filters, hasAttachmentsOnly);
+    } catch (err) {
+      onNotice("err", (err as Error).message);
+    } finally {
+      setDeletingLogId(null);
+    }
+  };
+
+  const formatBytes = (bytes?: number) => {
+    const val = bytes ?? 0;
+    if (val <= 0) return "—";
+    if (val >= 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(2)} MB`;
+    return `${Math.max(1, Math.round(val / 1024))} KB`;
+  };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -402,23 +431,37 @@ export function MailSendPanel({
 
       {/* Mail Logs Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-        <div className="px-5 py-3.5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800">
           <h3 className="font-semibold text-sm flex items-center gap-2">
             <Mail className="w-4 h-4 text-emerald-500" />
             {tr("outboundMailLogs")}
           </h3>
-          <button
-            type="button"
-            onClick={() => setFilterOpen((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-              filterOpen
-                ? "bg-emerald-600 text-white border-emerald-600"
-                : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-emerald-500/40"
-            }`}
-          >
-            <Filter className="w-3.5 h-3.5" />
-            {tr("filter")}
-          </button>
+          <div className="flex items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hasAttachmentsOnly}
+                onChange={(e) => {
+                  setPage(1);
+                  setHasAttachmentsOnly(e.target.checked);
+                }}
+                className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+              />
+              {tr("withAttachmentsOnly")}
+            </label>
+            <button
+              type="button"
+              onClick={() => setFilterOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                filterOpen
+                  ? "bg-emerald-600 text-white border-emerald-600"
+                  : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-emerald-500/40"
+              }`}
+            >
+              <Filter className="w-3.5 h-3.5" />
+              {tr("filter")}
+            </button>
+          </div>
         </div>
 
         <TableFilterBar
@@ -481,6 +524,12 @@ export function MailSendPanel({
                     <span className="font-mono">{log.dkimSigned ? "✓" : "—"}</span>
                   </MobileDataRow>
 
+                  <MobileDataRow label={tr("storageSize")}>
+                    <span className="font-mono" dir="ltr">
+                      {formatBytes(log.storageBytes)}
+                    </span>
+                  </MobileDataRow>
+
                   {log.smtpResponse && (
                     <MobileDataRow label={tr("smtpResponse")} stack>
                       <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
@@ -488,6 +537,22 @@ export function MailSendPanel({
                       </span>
                     </MobileDataRow>
                   )}
+
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={deletingLogId === log.id}
+                      onClick={() => handleDeleteLog(log.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer disabled:opacity-60"
+                    >
+                      {deletingLogId === log.id ? (
+                        <ButtonSpinner className="w-3.5 h-3.5" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                      {tr("removeBtn")}
+                    </button>
+                  </div>
                 </MobileDataCard>
               ))
             )}
@@ -502,17 +567,19 @@ export function MailSendPanel({
                 <th className="py-2.5 text-start">{tr("to")}</th>
                 <th className="py-2.5 text-start">{tr("subject")}</th>
                 <th className="py-2.5 text-start">DKIM</th>
+                <th className="py-2.5 text-start">{tr("storageSize")}</th>
                 <th className="py-2.5 text-start">{tr("status")}</th>
                 <th className="py-2.5 text-start">{tr("smtpResponse")}</th>
+                <th className="py-2.5 text-end">{tr("actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {loading ? (
-                <TableSkeletonRows rows={5} cols={6} />
+                <TableSkeletonRows rows={5} cols={8} />
               ) : logs.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={8}
                     className="py-8 text-center text-xs text-slate-500 dark:text-slate-400"
                   >
                     {tr("noMailLogsYet")}
@@ -531,6 +598,9 @@ export function MailSendPanel({
                     <td className="py-3 text-xs font-mono">
                       {log.dkimSigned ? "✓" : "—"}
                     </td>
+                    <td className="py-3 text-xs font-mono" dir="ltr">
+                      {formatBytes(log.storageBytes)}
+                    </td>
                     <td className="py-3">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[11px] font-mono ${
@@ -546,6 +616,21 @@ export function MailSendPanel({
                     </td>
                     <td className="py-3 font-mono text-[11px] text-slate-500 dark:text-slate-400 max-w-xs truncate">
                       {log.smtpResponse ?? "—"}
+                    </td>
+                    <td className="py-3 text-end">
+                      <button
+                        type="button"
+                        disabled={deletingLogId === log.id}
+                        onClick={() => handleDeleteLog(log.id)}
+                        title={tr("removeBtn")}
+                        className="inline-flex items-center justify-center p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer disabled:opacity-60"
+                      >
+                        {deletingLogId === log.id ? (
+                          <ButtonSpinner className="w-3.5 h-3.5" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                     </td>
                   </tr>
                 ))

@@ -1000,6 +1000,128 @@ impl ServerService {
         server.updated_at = Utc::now();
         self.servers.save(server).await
     }
+
+    /// Pre-populates all server setup wizard steps in PostgreSQL/memory for local development:
+    /// - Marks the admin user's email verified without sending OTP
+    /// - Provisions `example.com` (`mail.example.com`, `127.0.0.1`) & marks all DNS records verified
+    /// - Creates `otp-pool`, sending IP `127.0.0.1`, and `noreply@example.com`
+    /// - Configures `storage_disk` to `s3` (using `AWS_*`/`S3_*` env vars) if `MEDIA_DISK=s3`, else `local`
+    /// - Skips SSL & port 25 checks, keeps IP/localhost access unlocked, and sets `status = active`
+    pub async fn setup_local_dev_from_env(&self, admin_email: &str) -> Result<Server, AppError> {
+        let now = Utc::now();
+        let trimmed_email = admin_email.trim().to_lowercase();
+        if let Some(mut user) = self.users.find_active_by_identifier(&trimmed_email).await? {
+            if user.email_verify_at.is_none() {
+                user.email_verify_at = Some(now);
+                user.updated_at = now;
+                let _ = self.users.save_user(user).await?;
+            }
+        }
+
+        let (_, _) = self
+            .server_mail
+            .provision_server_domain("example.com", "mail.example.com", "127.0.0.1", None)
+            .await?;
+        let server_domain = self.server_mail.force_mark_all_dns_verified().await?;
+
+        let mut server = self.ensure_server_exists().await?;
+        server.domain = Some("example.com".to_string());
+        server.mail_hostname = Some("mail.example.com".to_string());
+        server.ipv4 = Some("127.0.0.1".to_string());
+        server.ipv6 = None;
+        server.enforce_domain_only = false;
+        server.ssl_status = ServerSslStatus::Pending;
+
+        self.ensure_default_otp_pool_and_sending_ip(&server).await?;
+        let _ = self
+            .server_mail
+            .ensure_default_noreply_account(&server_domain)
+            .await?;
+
+        let media_disk = std::env::var("MEDIA_DISK")
+            .unwrap_or_else(|_| "local".to_string())
+            .trim()
+            .to_lowercase();
+        let storage_disk = if media_disk == "s3" {
+            let env_opt = |primary: &str, fallback: &str| -> Option<String> {
+                std::env::var(primary)
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+                    .or_else(|| {
+                        std::env::var(fallback)
+                            .ok()
+                            .filter(|v| !v.trim().is_empty())
+                    })
+                    .map(|v| v.trim().to_string())
+            };
+            let endpoint = env_opt("AWS_ENDPOINT", "S3_ENDPOINT");
+            let region = Some(
+                env_opt("AWS_DEFAULT_REGION", "S3_REGION").unwrap_or_else(|| "us-east-1".to_string()),
+            );
+            let bucket = env_opt("AWS_BUCKET", "S3_BUCKET");
+            let access_key = env_opt("AWS_ACCESS_KEY_ID", "S3_ACCESS_KEY");
+            let secret_key = env_opt("AWS_SECRET_ACCESS_KEY", "S3_SECRET_KEY");
+            let public_base = env_opt("AWS_PUBLIC_BASE_URL", "S3_PUBLIC_BASE_URL");
+            let force_path_style = env_opt("AWS_USE_PATH_STYLE_ENDPOINT", "S3_FORCE_PATH_STYLE")
+                .map(|v| {
+                    if v.eq_ignore_ascii_case("false") || v == "0" {
+                        "false".to_string()
+                    } else {
+                        "true".to_string()
+                    }
+                })
+                .or_else(|| Some("true".to_string()));
+
+            let pairs = [
+                ("mail.s3_enabled", "S3 Storage Enabled", Some("true".to_string()), false),
+                ("mail.s3_endpoint", "S3 Endpoint URL", endpoint, false),
+                ("mail.s3_region", "S3 Region", region, false),
+                ("mail.s3_bucket", "S3 Bucket Name", bucket, false),
+                ("mail.s3_access_key", "S3 Access Key", access_key, false),
+                ("mail.s3_secret_key", "S3 Secret Key", secret_key, true),
+                ("mail.s3_public_base_url", "S3 Public Base URL", public_base, false),
+                ("mail.s3_force_path_style", "S3 Force Path-Style URLs", force_path_style, false),
+            ];
+            for (k, title, val, is_secret) in pairs {
+                if val.is_some() || k == "mail.s3_enabled" {
+                    self.upsert_setting(k, title, val, is_secret).await?;
+                }
+            }
+            "s3".to_string()
+        } else {
+            self.upsert_setting(
+                "mail.s3_enabled",
+                "S3 Storage Enabled",
+                Some("false".to_string()),
+                false,
+            )
+            .await?;
+            "local".to_string()
+        };
+
+        for (k, v) in [("dns.enforce_domain_only", "false"), ("dns.access_mode", "ip")] {
+            if let Some(mut s) = self.settings.find_active_by_key(k).await? {
+                s.value = Some(v.to_string());
+                s.updated_at = now;
+                let _ = self.settings.save(s).await?;
+            }
+        }
+
+        let steps = ServerSetupSteps {
+            admin_created: true,
+            domain_configured: true,
+            dns_verified: true,
+            ssl_issued: true,
+            storage_configured: true,
+            mail_verified: true,
+            email_verified: true,
+        };
+        server.storage_disk = storage_disk;
+        server.status = ServerStatus::Active;
+        server.meta = set_steps(server.meta, &steps);
+        server.updated_at = now;
+        self.servers.save(server).await
+    }
 }
 
 pub fn parse_steps(meta: &serde_json::Value) -> ServerSetupSteps {

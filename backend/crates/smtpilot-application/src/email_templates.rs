@@ -273,6 +273,58 @@ pub fn render_otp_email(
     }
 }
 
+pub fn render_notification_email(
+    language: Language,
+    domain: &str,
+    title: &str,
+    body: &str,
+) -> RenderedEmail {
+    let (dir, lang_attr, align, font_family) = match language {
+        Language::Fa => (
+            "rtl",
+            "fa",
+            "right",
+            "Vazirmatn, Tahoma, 'Segoe UI', Arial, sans-serif",
+        ),
+        Language::En => (
+            "ltr",
+            "en",
+            "left",
+            "'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        ),
+    };
+    let safe_domain = escape_html(domain);
+    let safe_title = escape_html(title);
+    let safe_body = escape_html(body).replace('\n', "<br/>");
+    let html = format!(
+        r#"<!DOCTYPE html>
+<html lang="{lang_attr}" dir="{dir}">
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /></head>
+<body style="margin:0;padding:24px;background-color:#f8fafc;font-family:{font_family};color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+    <tr>
+      <td style="padding:20px 28px;background-color:#059669;color:#ffffff;text-align:{align};">
+        <div style="font-size:12px;opacity:0.9;margin-bottom:4px;">{safe_domain}</div>
+        <div style="font-size:18px;font-weight:700;">{safe_title}</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px 28px;text-align:{align};font-size:14px;line-height:1.8;color:#334155;">
+        {safe_body}
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"#
+    );
+    let text = format!("{title}\n\n{body}\n\n— {domain}");
+    RenderedEmail {
+        subject: title.to_string(),
+        html,
+        text,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

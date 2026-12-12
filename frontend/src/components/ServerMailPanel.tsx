@@ -106,8 +106,6 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
   const [localPart, setLocalPart] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
-  const [quotaMb, setQuotaMb] = useState("1024");
-  const [dailySendLimit, setDailySendLimit] = useState("500");
   const [acceptReplies, setAcceptReplies] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -286,8 +284,6 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
         localPart: localPart.trim(),
         displayName: displayName.trim() || undefined,
         password,
-        quotaMb: Number(quotaMb) || 1024,
-        dailySendLimit: Number(dailySendLimit) || 500,
         acceptReplies
       });
       setLocalPart("");
@@ -781,33 +777,7 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
                   />
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                    {tr("quotaMb")}
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={quotaMb}
-                    onChange={(e) => setQuotaMb(e.target.value)}
-                    className={`${inputCls} w-full font-mono`}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                    {tr("dailySendLimit")}
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={dailySendLimit}
-                    onChange={(e) => setDailySendLimit(e.target.value)}
-                    className={`${inputCls} w-full font-mono`}
-                  />
-                </div>
-
-                <div className="flex flex-col justify-end pb-1">
+                <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
@@ -817,7 +787,7 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
                     />
                     {tr("acceptRepliesLabel")}
                   </label>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
                     {tr("acceptRepliesHint")}
                   </span>
                 </div>
@@ -913,12 +883,6 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
                         <span>{acc.displayName ?? "—"}</span>
                       </MobileDataRow>
 
-                      <MobileDataRow label={tr("quotaDaily")}>
-                        <span className="font-mono" dir="ltr">
-                          {acc.quotaMb} MB / {acc.dailySendLimit} day
-                        </span>
-                      </MobileDataRow>
-
                       <MobileDataRow label={tr("acceptRepliesLabel")}>
                         <button
                           type="button"
@@ -968,7 +932,6 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
                   <tr>
                     <th className="py-2.5 px-3 text-start">{tr("email")}</th>
                     <th className="py-2.5 px-3 text-start">{tr("displayName")}</th>
-                    <th className="py-2.5 px-3 text-start">{tr("quotaDaily")}</th>
                     <th className="py-2.5 px-3 text-start">{tr("acceptRepliesLabel")}</th>
                     <th className="py-2.5 px-3 text-start">{tr("status")}</th>
                     <th className="py-2.5 px-3 text-end">{tr("actions")}</th>
@@ -976,10 +939,10 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {loadingAccounts ? (
-                    <TableSkeletonRows rows={5} cols={6} />
+                    <TableSkeletonRows rows={5} cols={5} />
                   ) : pagedAccounts.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                      <td colSpan={5} className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                         {tr("noMailboxesFound")}
                       </td>
                     </tr>
@@ -992,11 +955,6 @@ export function ServerMailPanel({ view, lang, onNotice }: ServerMailPanelProps) 
                           </span>
                         </td>
                         <td className="py-3 px-3 text-xs">{acc.displayName ?? "—"}</td>
-                        <td className="py-3 px-3 font-mono text-xs">
-                          <span dir="ltr" className="inline-block">
-                            {acc.quotaMb} MB / {acc.dailySendLimit} day
-                          </span>
-                        </td>
                         <td className="py-3 px-3">
                           <button
                             type="button"

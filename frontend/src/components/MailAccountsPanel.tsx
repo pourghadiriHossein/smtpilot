@@ -48,8 +48,6 @@ export function MailAccountsPanel({
   const [localPart, setLocalPart] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
-  const [quotaMb, setQuotaMb] = useState("1024");
-  const [dailySendLimit, setDailySendLimit] = useState("500");
   const [acceptReplies, setAcceptReplies] = useState(true);
   const [creating, setCreating] = useState(false);
 
@@ -148,8 +146,6 @@ export function MailAccountsPanel({
         localPart: localPart.trim(),
         displayName: displayName.trim() || undefined,
         password,
-        quotaMb: Number(quotaMb) || 1024,
-        dailySendLimit: Number(dailySendLimit) || 500,
         acceptReplies
       };
       const res =
@@ -184,8 +180,11 @@ export function MailAccountsPanel({
     }
   };
 
-  const handleToggleStatus = async (acc: MailAccount) => {
-    const nextStatus = acc.status === "active" ? "suspended" : "active";
+  const handleChangeStatus = async (
+    acc: MailAccount,
+    nextStatus: "active" | "inactive" | "suspended"
+  ) => {
+    if (acc.status === nextStatus) return;
     setBusyAction(`status-${acc.id}`);
     try {
       const updater = scope === "user" ? api.updateMyMailAccount : api.updateMailAccount;
@@ -200,6 +199,59 @@ export function MailAccountsPanel({
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const renderStatusControl = (acc: MailAccount) => {
+    const statusBusy = busyAction === `status-${acc.id}`;
+    const badgeClass =
+      acc.status === "active"
+        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+        : acc.status === "inactive"
+        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+        : "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30";
+
+    if (scope === "user") {
+      if (acc.status === "suspended") {
+        return (
+          <span
+            title={tr("suspendedByAdminHint")}
+            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border ${badgeClass}`}
+          >
+            {tr("statusSuspended")}
+          </span>
+        );
+      }
+      const nextStatus = acc.status === "active" ? "inactive" : "active";
+      return (
+        <button
+          type="button"
+          disabled={statusBusy}
+          onClick={() => handleChangeStatus(acc, nextStatus)}
+          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border cursor-pointer disabled:opacity-60 ${badgeClass}`}
+        >
+          {statusBusy && <ButtonSpinner className="w-3 h-3" />}
+          {acc.status === "active" ? tr("statusActive") : tr("statusInactive")}
+        </button>
+      );
+    }
+
+    return (
+      <div className="inline-flex items-center gap-1.5">
+        {statusBusy && <ButtonSpinner className="w-3 h-3" />}
+        <select
+          disabled={statusBusy}
+          value={acc.status}
+          onChange={(e) =>
+            handleChangeStatus(acc, e.target.value as "active" | "inactive" | "suspended")
+          }
+          className={`px-2 py-1 rounded-lg text-xs font-medium border cursor-pointer disabled:opacity-60 ${badgeClass}`}
+        >
+          <option value="active">{tr("statusActive")}</option>
+          <option value="inactive">{tr("statusInactive")}</option>
+          <option value="suspended">{tr("statusSuspended")}</option>
+        </select>
+      </div>
+    );
   };
 
   const handleDelete = async (acc: MailAccount) => {
@@ -344,32 +396,6 @@ export function MailAccountsPanel({
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                {tr("quotaMb")}
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={quotaMb}
-                onChange={(e) => setQuotaMb(e.target.value)}
-                className={`${inputCls} w-full font-mono`}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                {tr("dailySendLimit")}
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={dailySendLimit}
-                onChange={(e) => setDailySendLimit(e.target.value)}
-                className={`${inputCls} w-full font-mono`}
-              />
-            </div>
-
             <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
               <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
                 <input
@@ -462,7 +488,6 @@ export function MailAccountsPanel({
             ) : (
               accounts.map((acc) => {
                 const isOpen = selectedAccount?.id === acc.id;
-                const statusBusy = busyAction === `status-${acc.id}`;
                 const deleteBusy = busyAction === `delete-${acc.id}`;
                 return (
                   <MobileDataCard
@@ -473,29 +498,11 @@ export function MailAccountsPanel({
                       <span className="font-mono text-xs font-semibold truncate" dir="ltr">
                         {acc.email}
                       </span>
-                      <button
-                        type="button"
-                        disabled={statusBusy}
-                        onClick={() => handleToggleStatus(acc)}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 cursor-pointer disabled:opacity-60 ${
-                          acc.status === "active"
-                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                        }`}
-                      >
-                        {statusBusy && <ButtonSpinner className="w-3 h-3" />}
-                        {acc.status}
-                      </button>
+                      {renderStatusControl(acc)}
                     </div>
 
                     <MobileDataRow label={tr("displayName")}>
                       <span>{acc.displayName ?? "—"}</span>
-                    </MobileDataRow>
-
-                    <MobileDataRow label={tr("quotaDaily")}>
-                      <span className="font-mono" dir="ltr">
-                        {acc.quotaMb} MB / {acc.dailySendLimit} day
-                      </span>
                     </MobileDataRow>
 
                     <MobileDataRow label={tr("acceptRepliesLabel")}>
@@ -565,7 +572,6 @@ export function MailAccountsPanel({
               <tr>
                 <th className="py-2.5 px-3 text-start">{tr("email")}</th>
                 <th className="py-2.5 px-3 text-start">{tr("displayName")}</th>
-                <th className="py-2.5 px-3 text-start">{tr("quotaDaily")}</th>
                 <th className="py-2.5 px-3 text-start">{tr("acceptRepliesLabel")}</th>
                 <th className="py-2.5 px-3 text-start">{tr("status")}</th>
                 <th className="py-2.5 px-3 text-end">{tr("actions")}</th>
@@ -573,11 +579,11 @@ export function MailAccountsPanel({
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {loading ? (
-                <TableSkeletonRows rows={5} cols={6} />
+                <TableSkeletonRows rows={5} cols={5} />
               ) : accounts.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={5}
                     className="py-8 text-center text-xs text-slate-500 dark:text-slate-400"
                   >
                     {tr("noMailboxesFound")}
@@ -586,7 +592,6 @@ export function MailAccountsPanel({
               ) : (
                 accounts.map((acc) => {
                   const isOpen = selectedAccount?.id === acc.id;
-                  const statusBusy = busyAction === `status-${acc.id}`;
                   const deleteBusy = busyAction === `delete-${acc.id}`;
                   return (
                     <tr key={acc.id} className={isOpen ? "bg-rose-500/5" : ""}>
@@ -596,11 +601,6 @@ export function MailAccountsPanel({
                         </span>
                       </td>
                       <td className="py-3 px-3 text-xs">{acc.displayName ?? "—"}</td>
-                      <td className="py-3 px-3 font-mono text-xs">
-                        <span dir="ltr" className="inline-block">
-                          {acc.quotaMb} MB / {acc.dailySendLimit} day
-                        </span>
-                      </td>
                       <td className="py-3 px-3">
                         <button
                           type="button"
@@ -615,21 +615,7 @@ export function MailAccountsPanel({
                           {acc.acceptReplies ? tr("acceptRepliesYes") : tr("acceptRepliesNo")}
                         </button>
                       </td>
-                      <td className="py-3 px-3">
-                        <button
-                          type="button"
-                          disabled={statusBusy}
-                          onClick={() => handleToggleStatus(acc)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-                            acc.status === "active"
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                          }`}
-                        >
-                          {statusBusy && <ButtonSpinner className="w-3 h-3" />}
-                          {acc.status}
-                        </button>
-                      </td>
+                      <td className="py-3 px-3">{renderStatusControl(acc)}</td>
                       <td className="py-3 px-3">
                         <div className="flex items-center justify-end gap-2">
                           <button

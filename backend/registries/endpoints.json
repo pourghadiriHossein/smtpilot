@@ -82,6 +82,22 @@
     },
     {
       "method": "get",
+      "service": "ags",
+      "path": "^api/v1/auth/profile$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "patch",
+      "service": "ags",
+      "path": "^api/v1/auth/profile$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
       "service": "mail",
       "path": "^api/v1/dashboard/stats$",
       "permission": [
@@ -239,6 +255,14 @@
       "needAuthorization": false
     },
     {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/my\\-mail/logs/[^/]+$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
       "method": "post",
       "service": "mail",
       "path": "^api/v1/mail/send$",
@@ -264,6 +288,16 @@
       "path": "^api/v1/mail/logs/[^/]+$",
       "permission": [
         "mailLogs.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "delete",
+      "service": "mail",
+      "path": "^api/v1/mail/logs/[^/]+$",
+      "permission": [
+        "mailLogs.delete"
       ],
       "needAuthentication": true,
       "needAuthorization": true
@@ -881,6 +915,158 @@
       "permission": [],
       "needAuthentication": false,
       "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/storage/usage$",
+      "permission": [
+        "storage.read"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "mail",
+      "path": "^api/v1/my\\-storage/usage$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/my\\-notifications$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "patch",
+      "service": "ags",
+      "path": "^api/v1/my\\-notifications/[^/]+/read$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/my\\-notifications/read\\-all$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "ags",
+      "path": "^api/v1/notifications$",
+      "permission": [
+        "notifications.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "ags",
+      "path": "^api/v1/notifications$",
+      "permission": [
+        "notifications.create"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "asset",
+      "path": "^api/v1/my\\-asset/summary$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "asset",
+      "path": "^api/v1/my\\-asset/wallet\\-transactions$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "asset",
+      "path": "^api/v1/my\\-asset/pilo\\-transactions$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "asset",
+      "path": "^api/v1/my\\-asset/convert\\-to\\-pilo$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "post",
+      "service": "asset",
+      "path": "^api/v1/my\\-asset/allocate\\-pilo$",
+      "permission": [],
+      "needAuthentication": true,
+      "needAuthorization": false
+    },
+    {
+      "method": "get",
+      "service": "asset",
+      "path": "^api/v1/asset/wallets$",
+      "permission": [
+        "asset.wallets.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "asset",
+      "path": "^api/v1/asset/wallet\\-transactions$",
+      "permission": [
+        "asset.transactions.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "get",
+      "service": "asset",
+      "path": "^api/v1/asset/pilo\\-transactions$",
+      "permission": [
+        "asset.transactions.list"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "asset",
+      "path": "^api/v1/asset/gift$",
+      "permission": [
+        "asset.gift"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
+    },
+    {
+      "method": "post",
+      "service": "asset",
+      "path": "^api/v1/asset/billing/run\\-hourly$",
+      "permission": [
+        "asset.billing.run"
+      ],
+      "needAuthentication": true,
+      "needAuthorization": true
     },
     {
       "method": "get",

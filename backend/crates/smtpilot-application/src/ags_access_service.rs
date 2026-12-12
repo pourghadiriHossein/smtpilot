@@ -5,9 +5,9 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use smtpilot_domain::{
-    apply_nullable, apply_required, validate_not_null_when_specified, AppError, PasswordHasher,
-    PatchField, PermissionRecord, PermissionRepository, Role, RoleRepository, RoleWithPermissions,
-    TrashFilter, User, UserAdminView, UserRepository, UserStatus,
+    apply_nullable, apply_required, validate_not_null_when_specified, AppError, Language,
+    PasswordHasher, PatchField, PermissionRecord, PermissionRepository, Role, RoleRepository,
+    RoleWithPermissions, TrashFilter, User, UserAdminView, UserRepository, UserStatus,
 };
 
 use crate::auth_service::AuthService;
@@ -137,6 +137,8 @@ impl UserManagementService {
             phone,
             password: password_hash,
             status: dto.status.unwrap_or(UserStatus::Active),
+            preferred_language: Language::Fa,
+            notify_pricing_changes: true,
             email_verify_at: None,
             phone_verify_at: None,
             created_at: now,

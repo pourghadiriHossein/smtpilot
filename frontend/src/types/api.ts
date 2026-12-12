@@ -13,12 +13,190 @@ export interface AuthUser {
   countryCode: string | null;
   phone: string | null;
   status: "active" | "inactive";
+  preferredLanguage: "fa" | "en";
+  notifyPricingChanges: boolean;
   emailVerifyAt: string | null;
   phoneVerifyAt: string | null;
   createdAt: string;
   updatedAt: string;
   roles: string[];
   permissions: string[];
+}
+
+export type UserProfileType = "natural" | "legal";
+
+export interface UserProfile {
+  id: string;
+  userId: string;
+  profileType: UserProfileType;
+  firstName: string | null;
+  lastName: string | null;
+  nationalCode: string | null;
+  companyName: string | null;
+  economicCode: string | null;
+  registrationNumber: string | null;
+  nationalId: string | null;
+  phone: string | null;
+  postalCode: string | null;
+  address: string | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: string;
+  notificationType: string;
+  title: string;
+  body: string;
+  isRead: boolean;
+  readAt: string | null;
+  emailDispatchedAt: string | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Wallet {
+  id: string;
+  userId: string;
+  currency: string;
+  balanceIrr: number;
+  status: "active" | "frozen";
+  debtStartedAt: string | null;
+  lastDebtWarningDay: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WalletTransaction {
+  id: string;
+  walletId: string;
+  userId: string;
+  txType:
+    | "deposit"
+    | "storage_hourly_charge"
+    | "pilo_purchase"
+    | "admin_gift"
+    | "admin_adjustment"
+    | "refund";
+  amountIrr: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  idempotencyKey: string | null;
+  referenceType: string | null;
+  referenceId: string | null;
+  description: string | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PiloWallet {
+  id: string;
+  userId: string;
+  balance: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MailAccountPiloBalance {
+  id: string;
+  mailAccountId: string;
+  userId: string;
+  balance: number;
+  lastAllocatedBalance: number;
+  lowBalanceAlertSent: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PiloTransaction {
+  id: string;
+  userId: string;
+  mailAccountId: string | null;
+  txType:
+    | "convert_from_wallet"
+    | "allocate_to_account"
+    | "receive_from_central"
+    | "mail_send_charge"
+    | "refund"
+    | "admin_gift";
+  status: "held" | "committed" | "refunded";
+  amount: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  parentTransactionId: string | null;
+  walletTransactionId: string | null;
+  mailLogId: string | null;
+  description: string | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BillingTariffs {
+  storageUnitMb: number;
+  storagePricePerUnitHour: number;
+  maxAttachmentMb: number;
+  piloUnitPrice: number;
+  mailSendPiloCost: number;
+  debtDomainBlockThresholdMb: number;
+  debtGraceDays: number;
+}
+
+export interface UserAssetSummary {
+  wallet: Wallet;
+  piloWallet: PiloWallet;
+  accountPiloBalances: MailAccountPiloBalance[];
+  tariffs: BillingTariffs;
+}
+
+export interface HourlyBillingReport {
+  hourKey: string;
+  usersBilled: number;
+  totalChargedIrr: number;
+  domainsRevoked: number;
+  warningsSent: number;
+  usersPurged: number;
+  mediaSoftDeleted: number;
+}
+
+export interface DiskStorageStats {
+  localBytes: number;
+  s3Bytes: number;
+  totalBytes: number;
+  fileCount: number;
+}
+
+export interface AccountStorageUsage {
+  mailAccountId: string;
+  userId: string | null;
+  billableBytes: number;
+  freeBytes: number;
+  totalBytes: number;
+  fileCount: number;
+}
+
+export interface UserStorageUsage {
+  userId: string;
+  billableBytes: number;
+  freeBytes: number;
+  totalBytes: number;
+  fileCount: number;
+  accounts: AccountStorageUsage[];
+}
+
+export interface AdminStorageUsageReport {
+  totalBytes: number;
+  totalBillableBytes: number;
+  totalFreeBytes: number;
+  serverBytes: number;
+  usersTotalBytes: number;
+  usersBillableBytes: number;
+  byDisk: DiskStorageStats;
+  users: UserStorageUsage[];
 }
 
 export interface AuthResponse {
@@ -111,7 +289,8 @@ export type SettingCategory =
   | "seo"
   | "security"
   | "mail"
-  | "notifications";
+  | "notifications"
+  | "billing";
 
 export type ServerStatus = "withoutSuperAdmin" | "init" | "active" | "inactive";
 export type ServerSslStatus = "pending" | "active" | "expired" | "failed";
@@ -299,10 +478,8 @@ export interface MailAccount {
   localPart: string;
   email: string;
   displayName: string | null;
-  quotaMb: number;
-  dailySendLimit: number;
   acceptReplies: boolean;
-  status: "active" | "suspended";
+  status: "active" | "inactive" | "suspended";
   lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -322,6 +499,8 @@ export interface MailLog {
   dkimSigned: boolean;
   status: "queued" | "dry_run" | "delivered" | "failed";
   smtpResponse: string | null;
+  storageBytes?: number;
+  attachmentMediaCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -364,8 +543,6 @@ export interface ServerMailAccount {
   localPart: string;
   email: string;
   displayName: string | null;
-  quotaMb: number;
-  dailySendLimit: number;
   acceptReplies: boolean;
   status: "active" | "suspended";
   lastLoginAt: string | null;

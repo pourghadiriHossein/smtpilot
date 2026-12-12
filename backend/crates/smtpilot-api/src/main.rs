@@ -1,6 +1,9 @@
 use smtpilot_api::{
     build_router,
-    cli::{load_dotenv, parse_args, run_db_command, run_extract_registries, usage_text, CliCommand},
+    cli::{
+        load_dotenv, parse_args, run_db_command, run_extract_registries, run_local_setup,
+        usage_text, CliCommand,
+    },
     state::AppState,
 };
 
@@ -33,6 +36,13 @@ async fn main() {
         | CliCommand::Seed
         | CliCommand::ResetHostLock => {
             if let Err(err) = run_db_command(cmd).await {
+                eprintln!("Error: {}", err);
+                std::process::exit(1);
+            }
+            return;
+        }
+        CliCommand::LocalSetup { force } => {
+            if let Err(err) = run_local_setup(force).await {
                 eprintln!("Error: {}", err);
                 std::process::exit(1);
             }
@@ -108,6 +118,99 @@ async fn main() {
                 Err(err) => {
                     tracing::warn!(error = %err, "Soft-deleted media cleanup pass failed");
                 }
+            }
+        }
+    });
+
+    let job_worker_state = state.clone();
+    let job_worker_interval_secs: u64 = std::env::var("JOB_WORKER_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(5);
+
+    tokio::spawn(async move {
+        let mut ticker =
+            tokio::time::interval(std::time::Duration::from_secs(job_worker_interval_secs));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            for queue in ["notifications", "default"] {
+                if let Err(err) = job_worker_state
+                    .job_worker
+                    .drain_queue(queue, "api-worker", 25)
+                    .await
+                {
+                    tracing::warn!(queue = queue, error = %err, "Job queue worker pass failed");
+                }
+            }
+        }
+    });
+
+    let storage_billing_state = state.clone();
+    let storage_billing_interval_secs: u64 = std::env::var("STORAGE_BILLING_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(3600);
+
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(
+            storage_billing_interval_secs,
+        ));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            match storage_billing_state
+                .storage_billing
+                .run_hourly_billing(chrono::Utc::now())
+                .await
+            {
+                Ok(report) => {
+                    if report.users_billed > 0
+                        || report.domains_revoked > 0
+                        || report.warnings_sent > 0
+                        || report.users_purged > 0
+                    {
+                        tracing::info!(
+                            hour_key = %report.hour_key,
+                            users_billed = report.users_billed,
+                            total_charged_irr = report.total_charged_irr,
+                            domains_revoked = report.domains_revoked,
+                            warnings_sent = report.warnings_sent,
+                            users_purged = report.users_purged,
+                            "Completed hourly storage billing pass"
+                        );
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Hourly storage billing pass failed");
+                }
+            }
+        }
+    });
+
+    let held_reconcile_state = state.clone();
+    let held_reconcile_interval_secs: u64 = std::env::var("HELD_PILO_RECONCILE_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(300);
+
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(
+            held_reconcile_interval_secs,
+        ));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            let cutoff = chrono::Utc::now() - chrono::Duration::minutes(5);
+            if let Err(err) = held_reconcile_state
+                .asset
+                .reconcile_stale_held_pilo(held_reconcile_state.mail_log_repo.as_ref(), cutoff)
+                .await
+            {
+                tracing::warn!(error = %err, "Stale held pilo reconciliation failed");
             }
         }
     });

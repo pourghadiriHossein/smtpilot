@@ -14,3 +14,11 @@
 ## 📅 2026-12-08 — افزودن قابلیت `accept_replies` به اکانت‌های ایمیل
 - **درخواست:** مشخص کردن اینکه هر اکانت ایمیل پاسخ‌پذیر هست یا یک‌طرفه (مانند `noreply`).
 - **تغییرات:** افزودن ستون `accept_replies` به `mail_accounts` (و `server_mail_accounts`) در مایگریشن `20261208000001`، پشتیبانی سه‌حالته `PatchField<bool>` در `MailAccountService` و `ServerMailService`، افزودن هدرهای `Auto-Submitted: auto-generated` و `Precedence: bulk` در `mime_dkim.rs` برای حساب‌های `accept_replies = false`، و افزودن چک‌باکس/دکمه وضعیت در `MailAccountsPanel.tsx` و `ServerMailPanel.tsx`.
+
+---
+
+## 📅 2026-12-12 — حذف `quota_mb` و `daily_send_limit` و وضعیت سه‌حالته اکانت‌ها (فاز ۱)
+- **درخواست:** حذف محدودیت سهمیه و سقف ارسال روزانه از اکانت‌های ایمیل برای مدل محاسبه ساعتی Storage و توکن `pilo` و محدودکردن کاربر به تغییر وضعیت `active <-> inactive` در برابر وضعیت ادمین `suspended`.
+- **تغییرات:**
+  - مایگریشن `20261212000001`: حذف ستون‌های `quota_mb` و `daily_send_limit` از `mail_accounts` و گسترش `status` به `('active', 'inactive', 'suspended')`.
+  - به‌روزرسانی `MailAccount`، `MailAccountService` (جلوگیری از تغییر وضعیت `suspended` توسط کاربر عادی و محدودکردن ارسال به وضعیت `active` در `MailSendService`) و حذف فیلدها از `MailAccountsPanel.tsx` و `types/api.ts`.

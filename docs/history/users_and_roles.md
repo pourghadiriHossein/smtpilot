@@ -66,3 +66,12 @@
   - افزودن `exp` و `sig` (HMAC-SHA256) به `ResetPasswordDto` و `AuthService::issue_email_otp` / `AuthService::reset_password` در `auth_service.rs`.
   - به‌روزرسانی `backend/registries/email_templates.json` و `email_templates.rs` برای ارسال ایمیل دوزبانه مبتنی بر لینک (بدون باکس کد ۶ رقمی).
   - به‌روزرسانی `App.tsx`، `services/api.ts`، `messages.json` و `AuthPage.tsx` برای حذف دکمه ورود کد از فرم فراموشی رمز، استفاده از `<input type="hidden">` برای پارامترهای لینک و نمایش Count Down زنده زمان باقی‌مانده لینک.
+
+---
+
+## 📅 2026-12-12 — زبان پیش‌فرض ثبت‌نام، اعلان تغییر تعرفه و پروفایل حقیقی/حقوقی (`profiles`) (فاز ۱)
+- **درخواست:** ثبت زبان فعال پنل به عنوان زبان پیش‌فرض هنگام ثبت‌نام، تنظیمات دریافت ایمیل تغییر تعرفه و جدول ۱ به ۱ `profiles` برای اطلاعات حقیقی/حقوقی کاربران جهت فاکتورهای آینده.
+- **تغییرات:**
+  - افزودن `preferred_language` و `notify_pricing_changes` به `users` و ساخت جدول `profiles` در مایگریشن `20261212000001`.
+  - به‌روزرسانی `AuthService::login_or_register` و `update_profile`، ایجاد `UserProfileService` و افزودن اندپوینت‌های `GET|PATCH /api/v1/auth/profile`.
+  - ارسال زبان فعال پنل از `AuthPage.tsx` هنگام ورود/ثبت‌نام و افزودن تنظیمات زبان، اعلان تغییر قیمت و فرم اختیاری پروفایل حقیقی/حقوقی در `UserDashboard.tsx`.

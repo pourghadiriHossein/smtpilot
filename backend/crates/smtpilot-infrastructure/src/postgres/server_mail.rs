@@ -27,8 +27,7 @@ const SERVER_DNS_COLUMNS: &str = "id, server_domain_id, type, name, value, ttl, 
     meta, created_at, updated_at, deleted_at";
 
 const SERVER_MAIL_ACCOUNT_COLUMNS: &str = "id, server_domain_id, local_part, email, display_name, \
-    password_hash, quota_mb, daily_send_limit, accept_replies, status, last_login_at, \
-    created_at, updated_at, deleted_at";
+    password_hash, accept_replies, status, last_login_at, created_at, updated_at, deleted_at";
 
 const SERVER_MAIL_LOG_COLUMNS: &str = "id, server_mail_account_id, server_domain_id, from_email, \
     to_email, subject, body_text, body_html, message_id, dkim_signed, status, smtp_response, \
@@ -95,8 +94,6 @@ fn row_to_server_mail_account(row: &sqlx::postgres::PgRow) -> Result<ServerMailA
         email: row.get("email"),
         display_name: row.get("display_name"),
         password_hash: row.get("password_hash"),
-        quota_mb: row.get("quota_mb"),
-        daily_send_limit: row.get("daily_send_limit"),
         accept_replies: row.get("accept_replies"),
         status: mail_account_status_from_db(&status_raw)?,
         last_login_at: row.get("last_login_at"),
@@ -390,14 +387,12 @@ impl ServerMailAccountRepository for PgStore {
         let email = account.email.trim().to_lowercase();
         let sql = format!(
             "INSERT INTO server_mail_accounts ({cols}) VALUES \
-             ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
+             ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
              ON CONFLICT (id) DO UPDATE SET \
                 local_part = EXCLUDED.local_part, \
                 email = EXCLUDED.email, \
                 display_name = EXCLUDED.display_name, \
                 password_hash = EXCLUDED.password_hash, \
-                quota_mb = EXCLUDED.quota_mb, \
-                daily_send_limit = EXCLUDED.daily_send_limit, \
                 accept_replies = EXCLUDED.accept_replies, \
                 status = EXCLUDED.status, \
                 last_login_at = EXCLUDED.last_login_at, \
@@ -413,8 +408,6 @@ impl ServerMailAccountRepository for PgStore {
             .bind(&email)
             .bind(&account.display_name)
             .bind(&account.password_hash)
-            .bind(account.quota_mb)
-            .bind(account.daily_send_limit)
             .bind(account.accept_replies)
             .bind(mail_account_status_to_db(&account.status))
             .bind(account.last_login_at)
